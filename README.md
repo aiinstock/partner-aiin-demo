@@ -44,6 +44,14 @@ npm start
 
 浏览器访问：<http://localhost:3001>
 
+Demo 默认连接已经部署的 AiinStock Desk 联调环境：
+
+```text
+https://demo.aiinstock.com
+```
+
+不需要在本地启动 Desk。登录后进入“网页 iframe 接入”即可开始联调。
+
 测试账号：
 
 | 用户名 | 密码 | 语种 / 时区 |
@@ -51,7 +59,7 @@ npm start
 | `demo` | `123456` | `zh-CN` / `Asia/Shanghai` |
 | `test` | `123456` | `en-US` / `America/New_York` |
 
-## 与本地 Desk 联调
+## 可选：与本地 Desk 联调
 
 先启动 Desk，例如运行在：
 
@@ -82,7 +90,7 @@ http://localhost:5173
 | `apiKey` | 当前公开 Demo 使用的 dev sandbox Key |
 | `apiSecret` | 当前公开 Demo 使用的 dev sandbox 签名值 |
 
-页面中的 H5 地址可以临时修改，浏览器会将其保存到 `localStorage`。
+页面中的 H5 地址可以临时修改，浏览器会将其保存到 `localStorage`。默认地址是 `https://demo.aiinstock.com`；如果只输入域名，Demo 会自动补充 `https://`，本地 `localhost` / `127.0.0.1` 地址则自动补充 `http://`。
 
 ## 安全边界
 

@@ -1,7 +1,7 @@
 // ============ 配置 ============
 let CONFIG = {
     tenantName: 'PartnerDemo',
-    frontendUrl: 'http://localhost:55411'
+    frontendUrl: 'https://demo.aiinstock.com'
 };
 
 // ============ 状态 ============
@@ -36,8 +36,15 @@ async function init() {
 
     // localStorage 保存的 URL 优先
     const savedUrl = localStorage.getItem('tenant_frontend_url');
-    if (savedUrl) {
-        CONFIG.frontendUrl = savedUrl;
+    try {
+        CONFIG.frontendUrl = normalizeFrontendUrl(savedUrl || CONFIG.frontendUrl);
+        if (savedUrl && savedUrl !== CONFIG.frontendUrl) {
+            localStorage.setItem('tenant_frontend_url', CONFIG.frontendUrl);
+        }
+    } catch (e) {
+        console.warn('已忽略无效的历史 H5 地址', e);
+        CONFIG.frontendUrl = 'https://demo.aiinstock.com';
+        localStorage.removeItem('tenant_frontend_url');
     }
     document.getElementById('frontendUrlInput').value = CONFIG.frontendUrl;
 
@@ -52,13 +59,37 @@ async function init() {
 }
 
 // ============ H5 地址配置 ============
+function normalizeFrontendUrl(value) {
+    const rawUrl = String(value || '').trim();
+    if (!rawUrl) {
+        throw new Error('H5 地址不能为空');
+    }
+
+    const isLocalAddress = /^(localhost|127\.0\.0\.1)(:\d+)?(?:\/|$)/i.test(rawUrl);
+    const hasProtocol = /^https?:\/\//i.test(rawUrl);
+    const normalizedUrl = hasProtocol
+        ? rawUrl
+        : `${isLocalAddress ? 'http' : 'https'}://${rawUrl}`;
+    const parsedUrl = new URL(normalizedUrl);
+
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        throw new Error('H5 地址仅支持 http 或 https');
+    }
+
+    return parsedUrl.toString().replace(/\/$/, '');
+}
+
 function applyFrontendUrl() {
     const input = document.getElementById('frontendUrlInput');
-    const url = input.value.trim();
-    if (!url) {
-        log('error', 'H5 地址不能为空');
+    let url;
+    try {
+        url = normalizeFrontendUrl(input.value);
+    } catch (error) {
+        log('error', error.message);
         return;
     }
+
+    input.value = url;
     CONFIG.frontendUrl = url;
     localStorage.setItem('tenant_frontend_url', url);
     // 重置 iframe 状态，重新加载

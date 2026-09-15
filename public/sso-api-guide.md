@@ -157,7 +157,8 @@ async function openAiinStock() {
   }
 
   const { data } = await response.json();
-  const url = new URL('https://{partner}-dev.aiinstock.com/');
+  // Demo 联调使用 https://demo.aiinstock.com；正式接入时替换为 AiinStock 分配的地址。
+  const url = new URL('https://demo.aiinstock.com/');
   url.searchParams.set('ssoToken', data.ssoToken);
   url.searchParams.set('userCode', data.userCode);
   url.searchParams.set('lang', 'zh-CN');

@@ -16,7 +16,7 @@ const CONFIG = {
     // AiinStock API 地址
     apiBaseUrl: 'https://dev-api.aiinstock.com',
     // AiinStock 前端地址（iframe 嵌入地址）
-    frontendUrl: 'http://localhost:5173',
+    frontendUrl: 'https://demo.aiinstock.com',
     // PartnerDemo 专用的公开 dev sandbox 凭证；真实合作方 / 生产凭证禁止写入公开仓库
     apiKey: 'G2UbbwueT76qJ7y55AjbHbAKloEmQyxpTmYuddGK8bVEo8khBxHzszKKcmm64Er2',
     apiSecret: '04LPm7FZS7xs4r96v376gR5CJNZaWjOsHg8YvsXmjJNzeXfav8TNf8Gkr9wwpWHQ'
