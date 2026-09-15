@@ -9,6 +9,7 @@ let currentUser = null;
 let authToken = null;
 let ssoData = null;  // 存储 ssoToken 和 userCode
 let aiinstockLoaded = false;
+let activeTab = 'tenant';
 
 // ============ 租户名称应用 ============
 function applyTenantName(name) {
@@ -17,7 +18,7 @@ function applyTenantName(name) {
     document.getElementById('loginTitle').textContent = `登录 ${name}`;
     document.getElementById('tenantTabName').textContent = name;
     document.getElementById('welcomeDesc').textContent =
-        `这是 ${name} 模拟页面。点击上方「AiinStock 行情」标签，将通过 SSO 联合登录进入 AiinStock 平台查看实时行情数据。`;
+        `这是 ${name} 模拟页面。请先选择「网页 iframe」或「App WebView」接入场景，再按对应页面完成联调。`;
 }
 
 // ============ 初始化 ============
@@ -169,12 +170,51 @@ function switchTab(tabName) {
         content.classList.toggle('active', content.id === `tab-${tabName}`);
     });
 
-    log('info', `切换到 ${tabName} 标签`);
+    const debugPanel = document.getElementById('debugPanel');
+    const bridgeSim = document.getElementById('bridgeSim');
+    const debugTitle = document.getElementById('debugTitle');
+    const isIframeMode = tabName === 'web-iframe';
+    const isWebViewMode = tabName === 'app-webview';
+    const showsDebugPanel = isIframeMode || isWebViewMode;
+
+    if (activeTab !== tabName && showsDebugPanel) {
+        clearLogs();
+    }
+    activeTab = tabName;
+
+    debugPanel.classList.toggle('hidden', !showsDebugPanel);
+    debugPanel.classList.toggle('webview-mode', isWebViewMode);
+    bridgeSim.classList.toggle('hidden', !isWebViewMode);
+    debugTitle.textContent = isWebViewMode ? 'WebView Bridge 模拟' : 'iframe 联调日志';
+
+    if (showsDebugPanel) {
+        log('info', isWebViewMode ? '进入 App WebView 独立接入场景' : '进入网页 iframe 独立接入场景');
+    }
 
     // 如果切换到 AiinStock 且未加载过，则加载
-    if (tabName === 'aiinstock' && !aiinstockLoaded) {
+    if (isIframeMode && !aiinstockLoaded) {
         loadAiinStock();
     }
+
+    if (isWebViewMode) {
+        resetBridgeSteps();
+    }
+}
+
+function resetIframeSteps() {
+    document.querySelectorAll('#iframeSteps .scenario-step').forEach(step => {
+        step.classList.remove('active', 'done', 'error');
+        if (step.dataset.step === '1') {
+            step.classList.add('done');
+        }
+    });
+}
+
+function setIframeStep(stepNumber, state) {
+    const step = document.querySelector(`#iframeSteps .scenario-step[data-step="${stepNumber}"]`);
+    if (!step) return;
+    step.classList.remove('active', 'done', 'error');
+    step.classList.add(state);
 }
 
 // ============ AiinStock 加载 ============
@@ -187,6 +227,8 @@ async function loadAiinStock() {
     loading.classList.remove('hidden');
     errorBox.classList.add('hidden');
     iframe.classList.add('hidden');
+    resetIframeSteps();
+    setIframeStep(2, 'active');
 
     try {
         // Step 1: 获取 SSO Token
@@ -208,28 +250,47 @@ async function loadAiinStock() {
         }
 
         ssoData = data.data;
-        log('success', `获取 SSO Token 成功: ssoToken=${ssoData.ssoToken.substring(0, 10)}..., userCode=${ssoData.userCode}`);
+        setIframeStep(2, 'done');
+        setIframeStep(3, 'active');
+        log('success', '合作方后端已获取一次性 SSO Token', { userCode: ssoData.userCode });
 
         // Step 2: 构造 URL 并加载 iframe
         updateLoadingStatus('正在加载 AiinStock...', '');
 
-        const iframeUrl = `${CONFIG.frontendUrl}/#/main?ssoToken=${ssoData.ssoToken}&userCode=${ssoData.userCode}`;
-        log('info', `加载 iframe: ${iframeUrl}`);
+        const iframeUrl = new URL(CONFIG.frontendUrl);
+        iframeUrl.searchParams.set('ssoToken', ssoData.ssoToken);
+        iframeUrl.searchParams.set('userCode', ssoData.userCode);
+        if (currentUser?.language) {
+            iframeUrl.searchParams.set('lang', currentUser.language);
+        }
+        log('info', 'iframe 启动地址已生成（Token 已隐藏）', {
+            origin: iframeUrl.origin,
+            path: iframeUrl.pathname,
+            userCode: ssoData.userCode
+        });
+        setIframeStep(3, 'done');
+        setIframeStep(4, 'active');
 
         iframe.onload = () => {
             loading.classList.add('hidden');
             iframe.classList.remove('hidden');
             aiinstockLoaded = true;
-            log('success', 'AiinStock 页面加载完成');
+            setIframeStep(4, 'done');
+            log('success', 'iframe load 事件已触发；Token 兑换结果需由 Desk 控制台或 Network 确认');
         };
 
         iframe.onerror = () => {
             showAiinStockError('iframe 加载失败');
         };
 
-        iframe.src = iframeUrl;
+        iframe.src = iframeUrl.toString();
 
     } catch (error) {
+        const activeStep = document.querySelector('#iframeSteps .scenario-step.active');
+        if (activeStep) {
+            activeStep.classList.remove('active');
+            activeStep.classList.add('error');
+        }
         log('error', `加载失败: ${error.message}`);
         showAiinStockError(error.message);
     }
@@ -256,114 +317,9 @@ function resetAiinStockTab() {
     iframe.classList.add('hidden');
     iframe.src = 'about:blank';
 
+    resetIframeSteps();
     updateLoadingStatus('正在获取登录凭证...', '');
 }
-
-// ============ postMessage 回调（SSO 消息通信）============
-// 监听来自 AiinStock iframe 的消息
-window.addEventListener('message', async (event) => {
-    // 安全校验：仅允许来自 AiinStock 域名的消息
-    if (!event.origin.endsWith('.aiinstock.com')) {
-        return;
-    }
-
-    // 记录所有收到的消息（用于调试）
-    log('msg-recv', `收到 postMessage`, {
-        origin: event.origin,
-        data: event.data
-    });
-
-    const messageType = event.data?.type;
-
-    // 处理 Token 过期通知
-    if (messageType === 'AIINSTOCK_TOKEN_EXPIRED') {
-        log('info', 'AiinStock 通知 Token 已过期，等待 SSO 请求...');
-        return;
-    }
-
-    // 处理关闭 WebView 请求
-    if (messageType === 'AIINSTOCK_CLOSE_WEBVIEW') {
-        log('info', 'AiinStock 请求关闭 WebView');
-        // 在实际应用中可能需要执行关闭操作
-        return;
-    }
-
-    // 处理 SSO 请求
-    if (messageType !== 'AIINSTOCK_SSO_REQUEST') {
-        log('info', `未知消息类型: ${messageType}`);
-        return;
-    }
-
-    log('info', `识别为 SSO 请求，requestId=${event.data.requestId}`);
-
-    // 检查用户登录状态
-    if (!authToken || !currentUser) {
-        const errorResponse = {
-            type: 'AIINSTOCK_SSO_RESPONSE',
-            requestId: event.data.requestId,
-            error: '用户未登录'
-        };
-        log('msg-send', `发送 postMessage (错误响应)`, {
-            target: event.origin,
-            data: errorResponse
-        });
-        event.source.postMessage(errorResponse, event.origin);
-        return;
-    }
-
-    try {
-        // 调用后端获取 ssoToken
-        log('api', '调用后端接口获取 SSO Token...');
-        const response = await fetch('/api/aiinstock/sso-token', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${authToken}`
-            }
-        });
-
-        const data = await response.json();
-        log('api', `后端响应`, data);
-
-        if (!data.success) {
-            throw new Error(data.message || '获取 SSO Token 失败');
-        }
-
-        // 更新本地存储的 ssoData
-        ssoData = data.data;
-
-        // 构造响应消息
-        const successResponse = {
-            type: 'AIINSTOCK_SSO_RESPONSE',
-            requestId: event.data.requestId,
-            ssoToken: ssoData.ssoToken,
-            userCode: ssoData.userCode
-        };
-
-        log('msg-send', `发送 postMessage (成功响应)`, {
-            target: event.origin,
-            data: {
-                ...successResponse,
-                ssoToken: ssoData.ssoToken.substring(0, 10) + '...'  // 日志中隐藏完整 token
-            }
-        });
-
-        // 通过 postMessage 返回结果
-        event.source.postMessage(successResponse, event.origin);
-
-    } catch (error) {
-        const errorResponse = {
-            type: 'AIINSTOCK_SSO_RESPONSE',
-            requestId: event.data.requestId,
-            error: error.message || '获取登录凭证失败'
-        };
-        log('msg-send', `发送 postMessage (错误响应)`, {
-            target: event.origin,
-            data: errorResponse
-        });
-        event.source.postMessage(errorResponse, event.origin);
-    }
-});
 
 // ============ 调试日志 ============
 function log(type, message, data = null) {
@@ -373,7 +329,7 @@ function log(type, message, data = null) {
     const entry = document.createElement('div');
     entry.className = 'log-entry';
 
-    // 为 postMessage 相关日志添加特殊样式
+    // 为通信相关日志添加特殊样式
     if (type === 'msg-recv') {
         entry.classList.add('msg-recv');
     } else if (type === 'msg-send') {
@@ -432,61 +388,6 @@ function toggleDebugPanel() {
 
     panel.classList.toggle('collapsed');
     btn.textContent = panel.classList.contains('collapsed') ? '展开' : '收起';
-}
-
-// ============ 测试功能 ============
-
-// 测试：主动向 iframe 发送 SSO 响应（模拟完整流程）
-async function testSendSsoResponse() {
-    const iframe = document.getElementById('aiinstockIframe');
-    if (!iframe || !iframe.contentWindow) {
-        log('error', '测试失败: iframe 未加载');
-        return;
-    }
-
-    if (!authToken || !currentUser) {
-        log('error', '测试失败: 用户未登录');
-        return;
-    }
-
-    try {
-        log('api', '测试: 获取新的 SSO Token...');
-        const response = await fetch('/api/aiinstock/sso-token', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${authToken}`
-            }
-        });
-
-        const data = await response.json();
-        if (!data.success) {
-            throw new Error(data.message || '获取 SSO Token 失败');
-        }
-
-        ssoData = data.data;
-
-        // 向 iframe 发送测试响应
-        const testResponse = {
-            type: 'AIINSTOCK_SSO_RESPONSE',
-            requestId: 'test_' + Date.now(),
-            ssoToken: ssoData.ssoToken,
-            userCode: ssoData.userCode
-        };
-
-        log('msg-send', '测试: 向 iframe 发送 SSO 响应', {
-            target: CONFIG.frontendUrl,
-            data: {
-                ...testResponse,
-                ssoToken: testResponse.ssoToken.substring(0, 10) + '...'
-            }
-        });
-
-        iframe.contentWindow.postMessage(testResponse, CONFIG.frontendUrl);
-        log('success', '测试响应已发送');
-    } catch (error) {
-        log('error', `测试失败: ${error.message}`);
-    }
 }
 
 // ============ JS Bridge 模拟 ============
@@ -575,7 +476,7 @@ async function runBridgeSimulation() {
         }
 
         ssoData = data.data;
-        const tokenPreview = ssoData.ssoToken.substring(0, 20) + '...';
+        const tokenPreview = '***';
 
         setStepState(3, 'done', `✓ ssoToken=${tokenPreview}, userCode=${ssoData.userCode}`);
         log('success', '[Bridge 模拟] Step 3: 后端返回成功', {
@@ -585,10 +486,6 @@ async function runBridgeSimulation() {
         await delay(500);
 
         // ── Step 4: App 执行回调 ──
-        const callbackPayload = {
-            ssoToken: ssoData.ssoToken,
-            userCode: ssoData.userCode
-        };
         const callbackCode = `window["${callbackName}"](${JSON.stringify({ ssoToken: tokenPreview, userCode: ssoData.userCode })})`;
 
         setStepState(4, 'active', callbackCode);
@@ -599,21 +496,24 @@ async function runBridgeSimulation() {
 
         // 真正在 window 上注册并执行回调，模拟完整流程
         window[callbackName] = function(result) {
-            log('success', `[Bridge 模拟] 回调 ${callbackName} 被调用`, result);
+            log('success', `[Bridge 模拟] 回调 ${callbackName} 被调用`, {
+                ssoToken: result.ssoToken ? '***' : undefined,
+                userCode: result.userCode
+            });
         };
-        window[callbackName]({ ssoToken: tokenPreview, userCode: ssoData.userCode });
+        window[callbackName]({ ssoToken: ssoData.ssoToken, userCode: ssoData.userCode });
         delete window[callbackName];
 
         await delay(600);
         setStepState(4, 'done');
 
-        // ── Step 5: H5 完成登录 ──
-        setStepState(5, 'active', '使用 ssoToken 调用登录接口...');
-        log('info', '[Bridge 模拟] Step 5: H5 使用 ssoToken 完成登录');
+        // ── Step 5: Bridge 协议交付完成 ──
+        setStepState(5, 'active', '将结果交给 Desk Bridge 接入层...');
+        log('info', '[Bridge 模拟] Step 5: Bridge 回调协议交付完成');
         await delay(500);
-        setStepState(5, 'done', `✓ 登录成功 (userCode=${ssoData.userCode})`);
+        setStepState(5, 'done', `✓ 协议完成 (userCode=${ssoData.userCode})`);
 
-        log('success', '[Bridge 模拟] ===== JS Bridge 模拟完成 =====');
+        log('success', '[Bridge 模拟] ===== Bridge 协议模拟完成（未驱动 Desk 登录） =====');
 
     } catch (error) {
         // 找到当前激活的步骤并标记为错误
@@ -627,7 +527,7 @@ async function runBridgeSimulation() {
         log('error', `[Bridge 模拟] 失败: ${error.message}`);
     } finally {
         btn.disabled = false;
-        btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14"><polygon points="5,3 19,12 5,21" fill="currentColor"/></svg> 开始模拟';
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14"><polygon points="5,3 19,12 5,21" fill="currentColor"/></svg> 开始协议模拟';
     }
 }
 
@@ -667,7 +567,7 @@ function initCopyButtons() {
     // 勾选图标 SVG
     const checkIcon = '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
 
-    document.querySelectorAll('.guide-page pre, .tenant-page .code-block pre').forEach(pre => {
+    document.querySelectorAll('.guide-page pre, .tenant-page .code-block pre, .webview-card pre').forEach(pre => {
         // 避免重复添加
         if (pre.querySelector('.btn-copy')) return;
         const btn = document.createElement('button');

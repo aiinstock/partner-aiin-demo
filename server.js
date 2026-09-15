@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const path = require('path');
 
 // 使用 node-fetch v2 (CommonJS)
-const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
+const fetch = require('node-fetch');
 
 const app = express();
 app.use(express.json());
@@ -16,8 +16,8 @@ const CONFIG = {
     // AiinStock API 地址
     apiBaseUrl: 'https://dev-api.aiinstock.com',
     // AiinStock 前端地址（iframe 嵌入地址）
-    frontendUrl: 'http://localhost:55411',
-    // 合作方凭证（生产环境应从环境变量或配置中心读取）
+    frontendUrl: 'http://localhost:5173',
+    // PartnerDemo 专用的公开 dev sandbox 凭证；真实合作方 / 生产凭证禁止写入公开仓库
     apiKey: 'G2UbbwueT76qJ7y55AjbHbAKloEmQyxpTmYuddGK8bVEo8khBxHzszKKcmm64Er2',
     apiSecret: '04LPm7FZS7xs4r96v376gR5CJNZaWjOsHg8YvsXmjJNzeXfav8TNf8Gkr9wwpWHQ'
 };
@@ -88,6 +88,12 @@ function generateUUID() {
         const v = c === 'x' ? r : (r & 0x3 | 0x8);
         return v.toString(16);
     });
+}
+
+function maskEmail(email) {
+    const [name, domain] = String(email || '').split('@');
+    if (!domain) return '***';
+    return `${name.slice(0, 2)}***@${domain}`;
 }
 
 // ============ API 路由 ============
@@ -174,17 +180,7 @@ app.post('/api/aiinstock/sso-token', async (req, res) => {
         );
         const signature = sign(CONFIG.apiSecret, signString);
 
-        console.log('');
-        console.log('========== SSO Token Request ==========');
-        console.log('User:', user.email);
-        console.log('Timestamp:', timestamp);
-        console.log('Nonce:', nonce);
-        console.log('Sign String:', signString);
-        console.log('Signature:', signature);
-        console.log('API Key:', CONFIG.apiKey);
-        console.log('API Secret (first 10):', CONFIG.apiSecret.substring(0, 10) + '...');
-        console.log('========================================');
-        console.log('');
+        console.log(`[SSO] Requesting one-time token for ${maskEmail(user.email)}`);
 
         // 构造请求体
         const requestBody = {
@@ -197,8 +193,6 @@ app.post('/api/aiinstock/sso-token', async (req, res) => {
             sign: signature
         };
 
-        console.log('Request Body:', JSON.stringify(requestBody, null, 2));
-
         // 调用 AiinStock API
         const response = await fetch(`${CONFIG.apiBaseUrl}/member/sso/public/token`, {
             method: 'POST',
@@ -210,7 +204,13 @@ app.post('/api/aiinstock/sso-token', async (req, res) => {
         });
 
         const data = await response.json();
-        console.log('AiinStock Response:', JSON.stringify(data, null, 2));
+        console.log('[SSO] AiinStock response received', {
+            success: data.success === true || data.code === 0 || data.code === 'SUCCESS',
+            code: data.code,
+            status: data.data?.status,
+            userCode: data.data?.userCode,
+            expiresIn: data.data?.expiresIn
+        });
 
         const isSuccess = data.success === true || data.code === 0 || data.code === 'SUCCESS';
         if (isSuccess && data.data?.ssoToken) {
@@ -229,7 +229,7 @@ app.post('/api/aiinstock/sso-token', async (req, res) => {
             });
         }
     } catch (error) {
-        console.error('SSO Token Error:', error);
+        console.error('[SSO] Token request failed:', error.message);
         res.status(500).json({
             success: false,
             message: '服务器错误: ' + error.message

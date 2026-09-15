@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>合作方 SSO 联调演示</title>
+    <link rel="icon" href="data:,">
     <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -48,11 +49,14 @@
             <div class="tab active" data-tab="tenant" onclick="switchTab('tenant')">
                 <span class="icon"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span><span id="tenantTabName">PartnerDemo</span>
             </div>
-            <div class="tab" data-tab="aiinstock" onclick="switchTab('aiinstock')">
-                <span class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg></span>AiinStock 行情
+            <div class="tab" data-tab="web-iframe" onclick="switchTab('web-iframe')">
+                <span class="icon"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20"/><circle cx="5" cy="5.5" r=".5" fill="currentColor"/></svg></span>网页 iframe 接入
+            </div>
+            <div class="tab" data-tab="app-webview" onclick="switchTab('app-webview')">
+                <span class="icon"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 5h4"/><circle cx="12" cy="18" r="1" fill="currentColor"/></svg></span>App WebView 接入
             </div>
             <div class="tab" data-tab="sso-guide" onclick="switchTab('sso-guide')">
-                <span class="icon"><svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>SSO 对接指南
+                <span class="icon"><svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>公共 SSO API
             </div>
         </div>
 
@@ -88,7 +92,30 @@
                             </div>
                         </div>
 
-                        <div class="code-showcase">
+                        <div class="integration-heading">
+                            <span class="eyebrow">CHOOSE A SCENARIO</span>
+                            <h3>选择你的接入场景</h3>
+                            <p>两种方式共用服务端 SSO Token API，但前端承载方式和通信边界不同。</p>
+                        </div>
+
+                        <div class="integration-options">
+                            <button class="integration-card web" type="button" onclick="switchTab('web-iframe')">
+                                <span class="card-badge ready">当前可联调</span>
+                                <span class="card-icon"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20M7 13h10M7 17h7"/></svg></span>
+                                <strong>网页 iframe 接入</strong>
+                                <span>合作方网页获取一次性 Token，拼入 Desk URL 后设置 <code>iframe.src</code>。</span>
+                                <span class="card-action">进入在线联调 →</span>
+                            </button>
+                            <button class="integration-card app" type="button" onclick="switchTab('app-webview')">
+                                <span class="card-badge spec">独立场景</span>
+                                <span class="card-icon"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 5h4"/><circle cx="12" cy="18" r="1"/></svg></span>
+                                <strong>App WebView 接入</strong>
+                                <span>合作方 App 使用 WebView 加载 Desk，并通过原生注入的 JS Bridge 通信。</span>
+                                <span class="card-action">查看 Bridge 规范 →</span>
+                            </button>
+                        </div>
+
+                        <div class="code-showcase legacy-integration-code" aria-hidden="true">
                             <!-- 通信方式 Tab 切换 -->
                             <div class="code-tabs">
                                 <div class="code-tab active" data-code-tab="postmessage" onclick="switchCodeTab('postmessage')">
@@ -240,13 +267,27 @@ func userContentController(
                     </div>
                 </div>
 
-                <!-- AiinStock 页面 -->
-                <div class="tab-content" id="tab-aiinstock">
+                <!-- 网页 iframe 接入 -->
+                <div class="tab-content" id="tab-web-iframe">
                     <div class="aiinstock-page">
+                        <div class="scenario-header web-scenario">
+                            <div>
+                                <span class="scenario-kicker">WEB INTEGRATION · LIVE DEMO</span>
+                                <h2>网页 iframe 接入</h2>
+                                <p>合作方前端只向自己的后端请求启动地址，再将完整地址设置给 <code>iframe.src</code>。</p>
+                            </div>
+                            <span class="scenario-status ready">当前可联调</span>
+                        </div>
+                        <div class="scenario-steps" id="iframeSteps">
+                            <div class="scenario-step done" data-step="1"><span>1</span><div><strong>合作方用户已登录</strong><small>身份来自合作方会话</small></div></div>
+                            <div class="scenario-step" data-step="2"><span>2</span><div><strong>后端获取 Token</strong><small>Secret 仅保存在服务端</small></div></div>
+                            <div class="scenario-step" data-step="3"><span>3</span><div><strong>设置 iframe 地址</strong><small>URL 携带一次性 Token</small></div></div>
+                            <div class="scenario-step" data-step="4"><span>4</span><div><strong>iframe 导航完成</strong><small>登录结果由 Desk 内部确认</small></div></div>
+                        </div>
                         <div class="url-bar">
                             <label>H5 地址：</label>
                             <input type="text" id="frontendUrlInput" placeholder="请输入 AiinStock H5 地址" onkeydown="if(event.key==='Enter')applyFrontendUrl()">
-                            <button onclick="applyFrontendUrl()">加载</button>
+                            <button onclick="applyFrontendUrl()">重新联调</button>
                         </div>
                         <div class="iframe-wrapper">
                             <div class="loading" id="aiinstockLoading">
@@ -259,7 +300,69 @@ func userContentController(
                                 <p id="errorMessage">获取 SSO Token 失败</p>
                                 <button class="btn-retry" onclick="loadAiinStock()">重试</button>
                             </div>
-                            <iframe sandbox="allow-popups allow-scripts allow-same-origin" id="aiinstockIframe" class="hidden" allow="clipboard-write clipboard-read"></iframe>
+                            <iframe sandbox="allow-popups allow-scripts allow-same-origin" id="aiinstockIframe" class="hidden" allow="clipboard-read; clipboard-write" title="AiinStock Desk H5"></iframe>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- App WebView 接入 -->
+                <div class="tab-content" id="tab-app-webview">
+                    <div class="webview-page">
+                        <div class="scenario-header app-scenario">
+                            <div>
+                                <span class="scenario-kicker">APP INTEGRATION · SEPARATE SCENARIO</span>
+                                <h2>App WebView / JS Bridge 接入</h2>
+                                <p>这是合作方原生 App 的接入方式，不经过网页 iframe，也不使用 iframe 的调试消息。</p>
+                            </div>
+                            <span class="scenario-status spec">协议演示</span>
+                        </div>
+
+                        <div class="boundary-note">
+                            <strong>场景边界</strong>
+                            <span>合作方 App 创建 WebView → WebView 直接加载 AiinStock Desk → App 向页面注入 <code>window.AiinStockBridge</code>。</span>
+                        </div>
+
+                        <div class="webview-flow">
+                            <div class="flow-node"><span>01</span><strong>合作方 App</strong><small>用户已在 App 登录</small></div>
+                            <div class="flow-arrow">→</div>
+                            <div class="flow-node"><span>02</span><strong>Desk WebView</strong><small>调用 getSsoToken</small></div>
+                            <div class="flow-arrow">→</div>
+                            <div class="flow-node"><span>03</span><strong>合作方后端</strong><small>安全保存 Secret</small></div>
+                            <div class="flow-arrow">→</div>
+                            <div class="flow-node"><span>04</span><strong>AiinStock API</strong><small>签发一次性 Token</small></div>
+                            <div class="flow-arrow return">↩</div>
+                            <div class="flow-node accent"><span>05</span><strong>Bridge 回调 Desk</strong><small>返回 Token 并登录</small></div>
+                        </div>
+
+                        <div class="webview-grid">
+                            <section class="webview-card">
+                                <h3>Bridge 契约</h3>
+                                <p>原生 App 必须在 Desk 页面执行前注入对象；Secret 不得进入 App 或 H5。</p>
+                                <pre><code>window.AiinStockBridge = {
+  getSsoToken(callbackName) {
+    PartnerApp.requestSsoToken((result) =&gt; {
+      window[callbackName](result);
+    });
+  }
+};</code></pre>
+                            </section>
+                            <section class="webview-card">
+                                <h3>回调数据</h3>
+                                <p>成功和失败都通过同一个一次性回调返回，避免两套状态入口。</p>
+                                <pre><code>// success
+window[callbackName]({
+  ssoToken: "one-time-token",
+  userCode: 123456
+});
+
+// failure
+window[callbackName]({ error: "message" });</code></pre>
+                            </section>
+                        </div>
+
+                        <div class="implementation-note">
+                            <strong>当前说明</strong>
+                            <span>右侧只运行 Bridge 协议模拟，不会加载 iframe。Desk 真实调用 Bridge 的能力需要在对应版本完成后再作为可联调能力开放。</span>
                         </div>
                     </div>
                 </div>
@@ -270,13 +373,10 @@ func userContentController(
                         <!-- 左侧导航 -->
                         <nav class="guide-nav">
                             <div class="nav-title">文档目录</div>
-                            <div class="nav-item active" data-section="overview">概述</div>
-                            <div class="nav-item" data-section="prepare">接入准备</div>
-                            <div class="nav-item" data-section="flow">接入流程</div>
+                            <div class="nav-item active" data-section="prepare">接入准备</div>
                             <div class="nav-item" data-section="api">接口说明</div>
                             <div class="nav-item" data-section="sign">签名算法</div>
                             <div class="nav-item" data-section="impl">实现参考</div>
-                            <div class="nav-item" data-section="frontend">前端集成</div>
                             <div class="nav-item" data-section="security">安全机制</div>
                             <div class="nav-item" data-section="errors">错误码</div>
                             <div class="nav-item" data-section="notes">注意事项</div>
@@ -285,7 +385,7 @@ func userContentController(
                         <div class="guide-body">
 
 <!-- ===== 概述 ===== -->
-<div class="guide-section active" id="guide-overview">
+<div class="guide-section" id="guide-overview">
     <h1>AiinStock SSO 接入文档</h1>
     <p class="subtitle">本文档面向合作方技术团队，说明如何通过 SSO 接口实现用户互通。</p>
 
@@ -310,7 +410,9 @@ func userContentController(
 </div>
 
 <!-- ===== 接入准备 ===== -->
-<div class="guide-section" id="guide-prepare">
+<div class="guide-section active" id="guide-prepare">
+    <h1>公共 SSO API</h1>
+    <p class="subtitle">网页 iframe 与 App WebView 共用这一套服务端 Token API；前端接入步骤请回到各自的独立场景页面查看。</p>
     <h2>获取凭证</h2>
     <p>联系 AiinStock 运营团队获取以下信息：</p>
     <table class="param-table">
@@ -341,31 +443,23 @@ func userContentController(
         </tbody>
     </table>
 
-    <h2>页面 URL 参数</h2>
+    <h2>Token 交付方式</h2>
     <table class="param-table">
-        <thead><tr><th>参数</th><th>说明</th></tr></thead>
+        <thead><tr><th>接入场景</th><th>交付方式</th><th>说明</th></tr></thead>
         <tbody>
-            <tr><td><code>ssoToken</code></td><td>SSO Token（首次登录或用户切换时传递）</td></tr>
-            <tr><td><code>userCode</code></td><td>用户编号（用于检测用户切换）</td></tr>
+            <tr><td>网页 iframe</td><td>URL Query</td><td>合作方前端将 <code>ssoToken</code>、<code>userCode</code> 拼入 H5 地址后设置 <code>iframe.src</code></td></tr>
+            <tr><td>App WebView</td><td>JS Bridge 回调</td><td>合作方 App 将 <code>ssoToken</code>、<code>userCode</code> 通过约定回调返回给 Desk</td></tr>
         </tbody>
     </table>
     <pre><code>https://{合作方专属域名}/?ssoToken=xxx&userCode=xxx</code></pre>
 
-    <h2>需要合作方提供</h2>
-    <h3>URL 重定向方式</h3>
+    <h2>双方职责</h2>
     <table class="param-table">
-        <thead><tr><th>项目</th><th>必填</th><th>说明</th></tr></thead>
+        <thead><tr><th>角色</th><th>负责内容</th></tr></thead>
         <tbody>
-            <tr><td>联合登录页面 URL</td><td>是</td><td>当用户未登录时，AiinStock 首页会重定向到此地址</td></tr>
-            <tr><td>自定义域名</td><td>否</td><td>如需使用自有域名，需提供域名及 SSL 证书</td></tr>
-        </tbody>
-    </table>
-    <h3>消息通信方式（App WebView / 浏览器 Iframe）</h3>
-    <table class="param-table">
-        <thead><tr><th>项目</th><th>必填</th><th>说明</th></tr></thead>
-        <tbody>
-            <tr><td>JS Bridge 实现</td><td>是（App）</td><td>App 需实现 <code>AiinStockBridge</code> 对象</td></tr>
-            <tr><td>postMessage 监听</td><td>是（Iframe）</td><td>父页面需监听 <code>AIINSTOCK_SSO_REQUEST</code> 消息</td></tr>
+            <tr><td>AiinStock</td><td>提供环境地址、合作方凭证、Desk H5 地址与后端 Token API</td></tr>
+            <tr><td>合作方后端</td><td>安全保存 <code>apiSecret</code>、签名并调用 Token API；不得把 Secret 返回前端或 App</td></tr>
+            <tr><td>合作方前端 / App</td><td>只接收一次性 Token，并按照所选场景交付给 Desk</td></tr>
         </tbody>
     </table>
 </div>
@@ -798,7 +892,7 @@ interface SsoResponse {
     </ol>
 
     <div class="note-box">
-        本页面「AiinStock 行情」Tab 即为完整的 Iframe 对接效果演示，右侧调试面板可实时查看 SSO 消息通信日志。
+        网页 iframe 与 App WebView 已拆成两个独立接入页面；本页只保留两种场景共用的服务端 API、签名和安全规则。
     </div>
 </div>
 
@@ -808,10 +902,9 @@ interface SsoResponse {
             </div>
 
             <!-- 调试面板 - 右侧 -->
-            <div class="debug-panel" id="debugPanel">
+            <div class="debug-panel hidden" id="debugPanel">
                 <div class="header">
-                    <h4>SSO 调试日志</h4>
-                    <button onclick="testSendSsoResponse()" style="background:#0e5c2d;color:#69db7c;border:none;padding:4px 8px;border-radius:3px;cursor:pointer;font-size:11px;margin-left:auto;margin-right:8px;" title="模拟发送 SSO 响应到 iframe（测试用）">测试响应</button>
+                    <h4 id="debugTitle">iframe 联调日志</h4>
                     <div class="btns">
                         <button onclick="clearLogs()">清空</button>
                         <button onclick="toggleDebugPanel()">收起</button>
@@ -821,11 +914,11 @@ interface SsoResponse {
                 <!-- JS Bridge 模拟面板 -->
                 <div class="bridge-sim" id="bridgeSim">
                     <div class="bridge-sim-header" onclick="toggleBridgeSim()">
-                        <span class="bridge-sim-title">JS Bridge 模拟</span>
+                        <span class="bridge-sim-title">Bridge 调用步骤</span>
                         <span class="bridge-sim-toggle" id="bridgeSimToggle">&#9660;</span>
                     </div>
                     <div class="bridge-sim-body" id="bridgeSimBody">
-                        <div class="bridge-sim-desc">模拟 App WebView 中 <code>AiinStockBridge.getSsoToken()</code> 的完整调用流程</div>
+                        <div class="bridge-sim-desc">仅在 App WebView 页面模拟 <code>AiinStockBridge.getSsoToken()</code> 协议，不驱动 iframe 或 Desk 登录。</div>
 
                         <!-- 步骤区域 -->
                         <div class="bridge-steps">
@@ -860,7 +953,7 @@ interface SsoResponse {
                             <div class="bridge-step" id="bridgeStep5">
                                 <div class="step-num">5</div>
                                 <div class="step-content">
-                                    <div class="step-label">H5 完成登录</div>
+                                    <div class="step-label">Bridge 协议交付完成</div>
                                     <div class="step-code" id="bridgeStep5Code">等待上一步...</div>
                                 </div>
                             </div>
@@ -868,7 +961,7 @@ interface SsoResponse {
 
                         <button class="bridge-sim-btn" id="bridgeSimBtn" onclick="runBridgeSimulation()">
                             <svg viewBox="0 0 24 24" width="14" height="14"><polygon points="5,3 19,12 5,21" fill="currentColor"/></svg>
-                            开始模拟
+                            开始协议模拟
                         </button>
                     </div>
                 </div>
