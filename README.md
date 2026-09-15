@@ -13,15 +13,16 @@
 1. 用户先登录合作方系统。
 2. 合作方前端请求自己的后端。
 3. 合作方后端使用 `apiKey`、`apiSecret` 调用 AiinStock Token API。
-4. 合作方前端把一次性 `ssoToken` 拼入 H5 URL。
-5. 合作方前端设置 `iframe.src`，Desk 读取 Token 并完成登录。
+4. 合作方后端把一次性 `ssoToken`、`userCode` 拼入 H5 URL，返回完整 `launchUrl`。
+5. 合作方前端只设置 `iframe.src = launchUrl`，Desk 读取 Token 并完成登录。
 
 ```text
 合作方网页 → 合作方后端 → AiinStock Token API
-     └──── 设置 iframe.src（携带一次性 Token）────→ Desk H5
+     ↑          └── 返回完整 launchUrl
+     └──── 设置 iframe.src ─────────────────────→ Desk H5
 ```
 
-本方式不依赖 `AIINSTOCK_SSO_REQUEST` / `AIINSTOCK_SSO_RESPONSE`，也不需要用 `postMessage` 传递 SSO Token。
+本方式不需要额外的父子窗口消息协议。
 
 ### 2. App WebView / JS Bridge（独立协议演示）
 
@@ -50,7 +51,7 @@ Demo 默认连接已经部署的 AiinStock Desk 联调环境：
 https://demo.aiinstock.com
 ```
 
-不需要在本地启动 Desk。登录后进入“网页 iframe 接入”即可开始联调。
+合作方只需运行本项目，不需要 AiinStock Desk 源码。登录后进入“网页 iframe 接入”即可开始联调。
 
 测试账号：
 
@@ -59,20 +60,12 @@ https://demo.aiinstock.com
 | `demo` | `123456` | `zh-CN` / `Asia/Shanghai` |
 | `test` | `123456` | `en-US` / `America/New_York` |
 
-## 可选：与本地 Desk 联调
-
-先启动 Desk，例如运行在：
-
-```text
-http://localhost:5173
-```
-
-然后启动本项目，登录后进入“网页 iframe 接入”，将 H5 地址改为 `http://localhost:5173` 并点击“重新联调”。
+## 联调验证
 
 联调成功时，页面会按以下顺序显示状态：
 
 1. 合作方用户已登录
-2. 后端获取一次性 Token
+2. 后端获取一次性 Token 并生成完整启动地址
 3. 设置 iframe 地址
 4. iframe 导航完成
 
@@ -90,7 +83,7 @@ http://localhost:5173
 | `apiKey` | 当前公开 Demo 使用的 dev sandbox Key |
 | `apiSecret` | 当前公开 Demo 使用的 dev sandbox 签名值 |
 
-页面中的 H5 地址可以临时修改，浏览器会将其保存到 `localStorage`。默认地址是 `https://demo.aiinstock.com`；如果只输入域名，Demo 会自动补充 `https://`，本地 `localhost` / `127.0.0.1` 地址则自动补充 `http://`。
+仓库已经配置为连接 `https://demo.aiinstock.com`，合作方运行 Demo 时无需修改。正式接入使用的 H5 Base URL 和凭证由 AiinStock 单独提供，并固定在合作方后端配置中。
 
 ## 安全边界
 

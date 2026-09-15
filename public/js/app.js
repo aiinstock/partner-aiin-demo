@@ -34,18 +34,6 @@ async function init() {
         console.error('获取配置失败', e);
     }
 
-    // localStorage 保存的 URL 优先
-    const savedUrl = localStorage.getItem('tenant_frontend_url');
-    try {
-        CONFIG.frontendUrl = normalizeFrontendUrl(savedUrl || CONFIG.frontendUrl);
-        if (savedUrl && savedUrl !== CONFIG.frontendUrl) {
-            localStorage.setItem('tenant_frontend_url', CONFIG.frontendUrl);
-        }
-    } catch (e) {
-        console.warn('已忽略无效的历史 H5 地址', e);
-        CONFIG.frontendUrl = 'https://demo.aiinstock.com';
-        localStorage.removeItem('tenant_frontend_url');
-    }
     document.getElementById('frontendUrlInput').value = CONFIG.frontendUrl;
 
     // 检查本地存储的登录状态
@@ -58,45 +46,12 @@ async function init() {
     log('info', '页面初始化完成');
 }
 
-// ============ H5 地址配置 ============
-function normalizeFrontendUrl(value) {
-    const rawUrl = String(value || '').trim();
-    if (!rawUrl) {
-        throw new Error('H5 地址不能为空');
-    }
-
-    const isLocalAddress = /^(localhost|127\.0\.0\.1)(:\d+)?(?:\/|$)/i.test(rawUrl);
-    const hasProtocol = /^https?:\/\//i.test(rawUrl);
-    const normalizedUrl = hasProtocol
-        ? rawUrl
-        : `${isLocalAddress ? 'http' : 'https'}://${rawUrl}`;
-    const parsedUrl = new URL(normalizedUrl);
-
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-        throw new Error('H5 地址仅支持 http 或 https');
-    }
-
-    return parsedUrl.toString().replace(/\/$/, '');
-}
-
-function applyFrontendUrl() {
-    const input = document.getElementById('frontendUrlInput');
-    let url;
-    try {
-        url = normalizeFrontendUrl(input.value);
-    } catch (error) {
-        log('error', error.message);
-        return;
-    }
-
-    input.value = url;
-    CONFIG.frontendUrl = url;
-    localStorage.setItem('tenant_frontend_url', url);
-    // 重置 iframe 状态，重新加载
+// ============ 重新联调 ============
+function reloadAiinStock() {
     aiinstockLoaded = false;
     resetAiinStockTab();
     loadAiinStock();
-    log('info', `H5 地址已更新: ${url}`);
+    log('info', '已重新发起 iframe 联调');
 }
 
 // ============ 登录相关 ============
@@ -262,43 +217,31 @@ async function loadAiinStock() {
     setIframeStep(2, 'active');
 
     try {
-        // Step 1: 获取 SSO Token
-        updateLoadingStatus('正在获取 SSO Token...', '调用 /api/aiinstock/sso-token');
-        log('api', '请求获取 SSO Token...');
+        // 合作方后端负责获取 Token 并生成完整启动地址
+        updateLoadingStatus('正在生成 AiinStock 启动地址...', '调用 /api/aiinstock/launch-url');
+        log('api', '向合作方后端请求完整启动地址...');
 
-        const resp = await fetch('/api/aiinstock/sso-token', {
+        const resp = await fetch('/api/aiinstock/launch-url', {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json',
                 'Authorization': `Bearer ${authToken}`
             }
         });
 
         const data = await resp.json();
 
-        if (!data.success) {
-            throw new Error(data.message || '获取 SSO Token 失败');
+        if (!resp.ok || !data.launchUrl) {
+            throw new Error(data.message || '获取 AiinStock 启动地址失败');
         }
 
-        ssoData = data.data;
         setIframeStep(2, 'done');
         setIframeStep(3, 'active');
-        log('success', '合作方后端已获取一次性 SSO Token', { userCode: ssoData.userCode });
+        log('success', '合作方后端已生成完整启动地址');
 
-        // Step 2: 构造 URL 并加载 iframe
+        // 前端不处理 Token，只将后端返回的完整地址设置给 iframe
         updateLoadingStatus('正在加载 AiinStock...', '');
 
-        const iframeUrl = new URL(CONFIG.frontendUrl);
-        iframeUrl.searchParams.set('ssoToken', ssoData.ssoToken);
-        iframeUrl.searchParams.set('userCode', ssoData.userCode);
-        if (currentUser?.language) {
-            iframeUrl.searchParams.set('lang', currentUser.language);
-        }
-        log('info', 'iframe 启动地址已生成（Token 已隐藏）', {
-            origin: iframeUrl.origin,
-            path: iframeUrl.pathname,
-            userCode: ssoData.userCode
-        });
+        log('info', 'iframe 启动地址已生成（敏感参数不展示）');
         setIframeStep(3, 'done');
         setIframeStep(4, 'active');
 
@@ -314,7 +257,7 @@ async function loadAiinStock() {
             showAiinStockError('iframe 加载失败');
         };
 
-        iframe.src = iframeUrl.toString();
+        iframe.src = data.launchUrl;
 
     } catch (error) {
         const activeStep = document.querySelector('#iframeSteps .scenario-step.active');
@@ -562,20 +505,6 @@ async function runBridgeSimulation() {
     }
 }
 
-// ============ 代码示例 Tab 切换 ============
-function switchCodeTab(tabName) {
-    // 更新 tab 高亮
-    document.querySelectorAll('.code-tab').forEach(tab => {
-        tab.classList.toggle('active', tab.dataset.codeTab === tabName);
-    });
-    // 切换内容
-    document.querySelectorAll('.code-tab-content').forEach(content => {
-        content.classList.toggle('active', content.id === `codeTab-${tabName}`);
-    });
-    // 切换后重新初始化复制按钮（新显示的 pre 需要按钮）
-    initCopyButtons();
-}
-
 // ============ 文档模块切换 ============
 function initGuideNav() {
     document.querySelectorAll('.guide-nav .nav-item').forEach(item => {
@@ -598,7 +527,7 @@ function initCopyButtons() {
     // 勾选图标 SVG
     const checkIcon = '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
 
-    document.querySelectorAll('.guide-page pre, .tenant-page .code-block pre, .webview-card pre').forEach(pre => {
+    document.querySelectorAll('.guide-page pre, .webview-card pre').forEach(pre => {
         // 避免重复添加
         if (pre.querySelector('.btn-copy')) return;
         const btn = document.createElement('button');

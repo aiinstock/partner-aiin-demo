@@ -47,14 +47,15 @@ const sessions = new Map();
 
 // ============ 工具函数 ============
 
-/**
- * URL 编码（与 Java URLEncoder.encode 行为一致）
- * Java URLEncoder 将空格编码为 +，而 encodeURIComponent 编码为 %20
- */
-function urlEncode(value) {
-    if (!value) return '';
-    // encodeURIComponent 编码后，将 %20 替换为 +，以匹配 Java URLEncoder 行为
-    return encodeURIComponent(value).replace(/%20/g, '+');
+/** 按 Java URLEncoder.encode(value, UTF-8) 规则编码签名参数。 */
+function javaFormEncode(value) {
+    return encodeURIComponent(String(value))
+        .replace(/%20/g, '+')
+        .replace(/~/g, '%7E')
+        .replace(/!/g, '%21')
+        .replace(/'/g, '%27')
+        .replace(/\(/g, '%28')
+        .replace(/\)/g, '%29');
 }
 
 /**
@@ -62,13 +63,13 @@ function urlEncode(value) {
  */
 function buildSignString(email, language, nickname, nonce, timestamp, timezone, walletAddress) {
     const params = [];
-    if (email) params.push(`email=${urlEncode(email)}`);
-    if (language) params.push(`language=${urlEncode(language)}`);
-    if (nickname) params.push(`nickname=${urlEncode(nickname)}`);
-    params.push(`nonce=${urlEncode(nonce)}`);
+    if (email) params.push(`email=${javaFormEncode(email)}`);
+    if (language) params.push(`language=${javaFormEncode(language)}`);
+    if (nickname) params.push(`nickname=${javaFormEncode(nickname)}`);
+    params.push(`nonce=${javaFormEncode(nonce)}`);
     params.push(`timestamp=${timestamp}`);
-    if (timezone) params.push(`timezone=${urlEncode(timezone)}`);
-    if (walletAddress) params.push(`walletAddress=${urlEncode(walletAddress)}`);
+    if (timezone) params.push(`timezone=${javaFormEncode(timezone)}`);
+    if (walletAddress) params.push(`walletAddress=${javaFormEncode(walletAddress)}`);
     return params.join('&');
 }
 
@@ -83,17 +84,91 @@ function sign(apiSecret, signString) {
  * 生成 UUID
  */
 function generateUUID() {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-        const r = Math.random() * 16 | 0;
-        const v = c === 'x' ? r : (r & 0x3 | 0x8);
-        return v.toString(16);
-    });
+    return crypto.randomUUID();
 }
 
 function maskEmail(email) {
     const [name, domain] = String(email || '').split('@');
     if (!domain) return '***';
     return `${name.slice(0, 2)}***@${domain}`;
+}
+
+async function requestAiinStockToken(user) {
+    const timestamp = Date.now();
+    const nonce = generateUUID();
+    const email = String(user.email).trim().toLowerCase();
+    const signString = buildSignString(
+        email,
+        user.language,
+        user.nickname,
+        nonce,
+        timestamp,
+        user.timezone,
+        null
+    );
+
+    const requestBody = {
+        email,
+        nickname: user.nickname,
+        timezone: user.timezone,
+        language: user.language,
+        timestamp,
+        nonce,
+        sign: sign(CONFIG.apiSecret, signString)
+    };
+
+    console.log(`[SSO] Requesting one-time token for ${maskEmail(email)}`);
+
+    const response = await fetch(`${CONFIG.apiBaseUrl}/member/sso/public/token`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-API-Key': CONFIG.apiKey
+        },
+        body: JSON.stringify(requestBody)
+    });
+    const result = await response.json();
+
+    console.log('[SSO] AiinStock response received', {
+        success: result.success === true,
+        code: result.code,
+        status: result.data?.status,
+        userCode: result.data?.userCode,
+        expiresIn: result.data?.expiresIn
+    });
+
+    if (
+        !response.ok ||
+        result.success !== true ||
+        !result.data?.ssoToken ||
+        result.data?.userCode == null
+    ) {
+        const error = new Error(result.message || '获取 SSO Token 失败');
+        error.code = result.code || response.status;
+        throw error;
+    }
+
+    return {
+        ssoToken: result.data.ssoToken,
+        userCode: String(result.data.userCode),
+        status: result.data.status,
+        expiresIn: result.data.expiresIn
+    };
+}
+
+function getAuthenticatedUser(req) {
+    const token = req.headers['authorization']?.replace('Bearer ', '');
+    const session = sessions.get(token);
+    return session ? MOCK_USERS[session.username] : null;
+}
+
+function sendSsoError(res, error) {
+    console.error('[SSO] Token request failed:', error.message);
+    res.status(400).json({
+        success: false,
+        code: error.code,
+        message: error.message
+    });
 }
 
 // ============ API 路由 ============
@@ -151,89 +226,40 @@ app.get('/api/user', (req, res) => {
 });
 
 /**
- * 获取 AiinStock SSO Token
- * 此接口由前端调用，后端负责保管 apiSecret 并调用 AiinStock API
+ * App WebView 协议模拟专用：返回原始 Token，网页 iframe 场景不要调用。
  */
 app.post('/api/aiinstock/sso-token', async (req, res) => {
-    const token = req.headers['authorization']?.replace('Bearer ', '');
-    const session = sessions.get(token);
-
-    if (!session) {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
         return res.status(401).json({ success: false, message: '未登录' });
     }
 
-    const user = MOCK_USERS[session.username];
+    try {
+        const tokenData = await requestAiinStockToken(user);
+        res.json({ success: true, data: tokenData });
+    } catch (error) {
+        sendSsoError(res, error);
+    }
+});
+
+/**
+ * 网页 iframe 场景：后端生成完整启动地址，前端只负责赋值给 iframe.src。
+ */
+app.post('/api/aiinstock/launch-url', async (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+        return res.status(401).json({ success: false, message: '未登录' });
+    }
 
     try {
-        const timestamp = Date.now();
-        const nonce = generateUUID();
+        const launchUrl = new URL(CONFIG.frontendUrl);
+        const tokenData = await requestAiinStockToken(user);
+        launchUrl.searchParams.set('ssoToken', tokenData.ssoToken);
+        launchUrl.searchParams.set('userCode', tokenData.userCode);
 
-        // 构造签名
-        const signString = buildSignString(
-            user.email,
-            user.language,
-            user.nickname,
-            nonce,
-            timestamp,
-            user.timezone,
-            null  // walletAddress
-        );
-        const signature = sign(CONFIG.apiSecret, signString);
-
-        console.log(`[SSO] Requesting one-time token for ${maskEmail(user.email)}`);
-
-        // 构造请求体
-        const requestBody = {
-            email: user.email,
-            nickname: user.nickname,
-            timezone: user.timezone,
-            language: user.language,
-            timestamp: timestamp,
-            nonce: nonce,
-            sign: signature
-        };
-
-        // 调用 AiinStock API
-        const response = await fetch(`${CONFIG.apiBaseUrl}/member/sso/public/token`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-API-Key': CONFIG.apiKey
-            },
-            body: JSON.stringify(requestBody)
-        });
-
-        const data = await response.json();
-        console.log('[SSO] AiinStock response received', {
-            success: data.success === true || data.code === 0 || data.code === 'SUCCESS',
-            code: data.code,
-            status: data.data?.status,
-            userCode: data.data?.userCode,
-            expiresIn: data.data?.expiresIn
-        });
-
-        const isSuccess = data.success === true || data.code === 0 || data.code === 'SUCCESS';
-        if (isSuccess && data.data?.ssoToken) {
-            res.json({
-                success: true,
-                data: {
-                    ssoToken: data.data.ssoToken,
-                    userCode: data.data.userCode
-                }
-            });
-        } else {
-            res.status(400).json({
-                success: false,
-                message: data.message || '获取 SSO Token 失败',
-                detail: data
-            });
-        }
+        res.json({ launchUrl: launchUrl.toString() });
     } catch (error) {
-        console.error('[SSO] Token request failed:', error.message);
-        res.status(500).json({
-            success: false,
-            message: '服务器错误: ' + error.message
-        });
+        sendSsoError(res, error);
     }
 });
 

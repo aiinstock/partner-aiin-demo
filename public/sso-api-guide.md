@@ -6,7 +6,7 @@
 
 | 场景 | 承载方式 | Token 交付给 Desk 的方式 | 当前 Demo |
 |---|---|---|---|
-| 网页 iframe | 合作方网页嵌入 Desk H5 | 合作方前端设置带 Token 的 `iframe.src` | 可在线联调 |
+| 网页 iframe | 合作方网页嵌入 Desk H5 | 合作方后端返回完整 `launchUrl`，前端设置 `iframe.src` | 可在线联调 |
 | App WebView | 合作方 App 的 WebView 直接加载 Desk H5 | 原生 App 通过 JS Bridge 回调 Token | 协议演示，真实能力需确认 Desk 版本 |
 
 两种场景只共用一项能力：**合作方后端调用 AiinStock API 获取一次性 SSO Token**。
@@ -83,14 +83,17 @@ X-API-Key: {apiKey}
 
 ```json
 {
-  "code": 0,
-  "message": "success",
+  "success": true,
+  "code": "SUCCESS",
+  "message": "操作成功",
   "data": {
     "status": "CREATED",
     "ssoToken": "one-time-token",
-    "userCode": 123456,
+    "userCode": "123456",
     "expiresIn": 300
-  }
+  },
+  "timestamp": "1789467303207",
+  "traceId": "trace-id"
 }
 ```
 
@@ -98,34 +101,69 @@ X-API-Key: {apiKey}
 - `EXISTING`：已存在对应用户，直接签发 Token。
 - `ssoToken`：一次性短期凭证，使用后失效。
 - `userCode`：AiinStock 用户标识，可用于账号切换识别。
+- 合作方应同时判断 HTTP 状态、`success === true` 和 `data.ssoToken`；业务 `code` 是字符串。
 
 ## 4. 签名规则
 
-1. 排除 `sign` 和 `apiKey`。
+1. 从请求体中排除 `sign`；`apiKey` 只放在 Header 中。
 2. 忽略值为 `null` 或空字符串的可选参数。
-3. 按参数名升序排列。
-4. 对参数值进行 URL 编码。
+3. 按参数名 ASCII 升序排列，完整顺序为 `email, language, nickname, nonce, timestamp, timezone, walletAddress`。
+4. 每个值严格按 Java `URLEncoder.encode(value, UTF-8)` 规则编码：空格编码为 `+`，`~` 编码为 `%7E`。
 5. 使用 `key=value&key=value` 格式拼接。
 6. 使用 `apiSecret` 对拼接字符串执行 HMAC-SHA256。
 7. 输出小写十六进制字符串。
 
 ```javascript
-const signString = [
-  `email=${urlEncode(email)}`,
-  `language=${urlEncode(language)}`,
-  `nickname=${urlEncode(nickname)}`,
-  `nonce=${urlEncode(nonce)}`,
-  `timestamp=${timestamp}`,
-  `timezone=${urlEncode(timezone)}`
-].join('&');
+const crypto = require('crypto');
 
-const sign = crypto
-  .createHmac('sha256', apiSecret)
-  .update(signString)
-  .digest('hex');
+function javaFormEncode(value) {
+  return encodeURIComponent(String(value))
+    .replace(/%20/g, '+')
+    .replace(/~/g, '%7E')
+    .replace(/!/g, '%21')
+    .replace(/'/g, '%27')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
+}
+
+function createSign(fields, apiSecret) {
+  const signString = Object.entries(fields)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([key, value]) => `${key}=${javaFormEncode(value)}`)
+    .join('&');
+
+  return crypto
+    .createHmac('sha256', apiSecret)
+    .update(signString, 'utf8')
+    .digest('hex');
+}
 ```
 
 `apiKey` 只放在请求 Header 中，不参与签名。
+
+签名测试向量：
+
+```text
+API Secret: test_secret_123
+
+待签名字符串:
+email=alice%40example.com&language=zh-CN&nickname=Alice+%7E+%E5%BC%A0&nonce=550e8400-e29b-41d4-a716-446655440000&timestamp=1767225600000&timezone=Asia%2FShanghai&walletAddress=0xAbC123
+
+预期签名:
+7cc2f252b33e05271d9fda0146c85b6c7f9cec8ba47bed0d51d25e60c8e0bfbe
+```
+
+常见错误码：
+
+| code | 含义 | 建议处理 |
+|---|---|---|
+| `24001` | 合作方不存在 | 核对 API Key 和环境 |
+| `24002` | 合作方已停用 | 联系 AiinStock |
+| `24003` | 签名错误 | 核对字段、排序、编码和 Secret |
+| `24004` | 时间戳过期 | 校准服务器时间并重新请求 |
+| `24005` | nonce 重复 | 生成新的 nonce 后重试 |
+| `24007` | 请求 IP 不在白名单 | 核对后端出口公网 IP |
 
 ## 5. 场景一：网页 iframe 接入
 
@@ -137,17 +175,70 @@ const sign = crypto
 1. 用户登录合作方网页
 2. 合作方前端请求自己的后端
 3. 合作方后端调用 AiinStock Token API
-4. 合作方后端把 ssoToken、userCode 返回合作方前端
-5. 合作方前端生成 Desk 启动 URL
-6. 合作方前端设置 iframe.src
+4. 合作方后端生成包含 ssoToken、userCode 的完整 launchUrl
+5. 合作方后端把 launchUrl 返回合作方前端
+6. 合作方前端设置 iframe.src = launchUrl
 7. Desk 读取 ssoToken，兑换并建立 AiinStock 登录会话
 ```
 
-### 5.2 前端核心代码
+### 5.2 后端核心代码
+
+用户信息必须来自合作方当前已认证会话，不要直接信任浏览器提交的任意邮箱。以下代码复用第 4 节的 `createSign`：
+
+```javascript
+const crypto = require('crypto');
+
+const API_BASE_URL = process.env.AIINSTOCK_API_BASE_URL;
+const H5_BASE_URL = process.env.AIINSTOCK_H5_BASE_URL;
+const API_KEY = process.env.AIINSTOCK_API_KEY;
+const API_SECRET = process.env.AIINSTOCK_API_SECRET;
+
+async function createAiinStockLaunchUrl(currentUser) {
+  const requestBody = {
+    email: currentUser.email.toLowerCase(),
+    nickname: currentUser.nickname,
+    timezone: currentUser.timezone,
+    language: currentUser.language,
+    walletAddress: currentUser.walletAddress,
+    timestamp: Date.now(),
+    nonce: crypto.randomUUID()
+  };
+
+  requestBody.sign = createSign(requestBody, API_SECRET);
+
+  const response = await fetch(`${API_BASE_URL}/member/sso/public/token`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-API-Key': API_KEY
+    },
+    body: JSON.stringify(requestBody)
+  });
+
+  const result = await response.json();
+  if (
+    !response.ok ||
+    result.success !== true ||
+    !result.data?.ssoToken ||
+    result.data?.userCode == null
+  ) {
+    throw new Error(`AiinStock SSO failed: ${result.code ?? response.status}`);
+  }
+
+  const launchUrl = new URL(H5_BASE_URL);
+  launchUrl.searchParams.set('ssoToken', result.data.ssoToken);
+  launchUrl.searchParams.set('userCode', String(result.data.userCode));
+  return launchUrl.toString();
+}
+```
+
+合作方自己的登录接口只需把结果包装成 `{ launchUrl }` 返回给自己的前端。本 Demo 的完整实现位于 `server.js` 中的 `/api/aiinstock/launch-url`。
+
+### 5.3 前端核心代码
 
 ```javascript
 async function openAiinStock() {
-  const response = await fetch('/api/aiinstock/sso-token', {
+  const response = await fetch('/api/aiinstock/launch-url', {
     method: 'POST',
     credentials: 'include'
   });
@@ -156,14 +247,12 @@ async function openAiinStock() {
     throw new Error('Failed to obtain the AiinStock launch token');
   }
 
-  const { data } = await response.json();
-  // Demo 联调使用 https://demo.aiinstock.com；正式接入时替换为 AiinStock 分配的地址。
-  const url = new URL('https://demo.aiinstock.com/');
-  url.searchParams.set('ssoToken', data.ssoToken);
-  url.searchParams.set('userCode', data.userCode);
-  url.searchParams.set('lang', 'zh-CN');
+  const { launchUrl } = await response.json();
+  if (!launchUrl) {
+    throw new Error('The launch URL is missing');
+  }
 
-  document.querySelector('#aiinstock-frame').src = url.toString();
+  document.querySelector('#aiinstock-frame').src = launchUrl;
 }
 ```
 
@@ -176,11 +265,12 @@ async function openAiinStock() {
 ></iframe>
 ```
 
-### 5.3 边界
+### 5.4 边界
 
 - 前端不持有 `apiSecret`。
+- 前端只接收完整 `launchUrl`，不自行拼接或修改其中的 Token 参数。
 - 每次需要建立或切换用户会话时获取新的 Token。
-- 不使用 `postMessage` 请求或返回 SSO Token。
+- 不需要额外的父子窗口消息协议。
 - iframe 的允许来源由 AiinStock 服务端配置，不应使用无限制通配符。
 - 页面 `onload` 只说明 Desk 文档完成加载，不等于 Token 一定兑换成功。
 
@@ -223,7 +313,7 @@ window.AiinStockBridge = {
 ```javascript
 window[callbackName]({
   ssoToken: 'one-time-token',
-  userCode: 123456
+  userCode: '123456'
 });
 ```
 

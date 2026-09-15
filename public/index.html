@@ -103,7 +103,7 @@
                                 <span class="card-badge ready">当前可联调</span>
                                 <span class="card-icon"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20M7 13h10M7 17h7"/></svg></span>
                                 <strong>网页 iframe 接入</strong>
-                                <span>合作方网页获取一次性 Token，拼入 Desk URL 后设置 <code>iframe.src</code>。</span>
+                                <span>合作方后端生成完整启动地址，网页只需设置 <code>iframe.src</code>。</span>
                                 <span class="card-action">进入在线联调 →</span>
                             </button>
                             <button class="integration-card app" type="button" onclick="switchTab('app-webview')">
@@ -113,156 +113,6 @@
                                 <span>合作方 App 使用 WebView 加载 Desk，并通过原生注入的 JS Bridge 通信。</span>
                                 <span class="card-action">查看 Bridge 规范 →</span>
                             </button>
-                        </div>
-
-                        <div class="code-showcase legacy-integration-code" aria-hidden="true">
-                            <!-- 通信方式 Tab 切换 -->
-                            <div class="code-tabs">
-                                <div class="code-tab active" data-code-tab="postmessage" onclick="switchCodeTab('postmessage')">
-                                    <svg viewBox="0 0 24 24" width="14" height="14"><rect x="2" y="3" width="20" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10h8M8 14h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                                    postMessage（Iframe）
-                                </div>
-                                <div class="code-tab" data-code-tab="jsbridge" onclick="switchCodeTab('jsbridge')">
-                                    <svg viewBox="0 0 24 24" width="14" height="14"><rect x="5" y="2" width="14" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="18" r="1" fill="currentColor"/></svg>
-                                    JS Bridge（App WebView）
-                                </div>
-                            </div>
-
-                            <!-- postMessage 代码 -->
-                            <div class="code-tab-content active" id="codeTab-postmessage">
-                                <div class="code-block">
-                                    <h3>Iframe 嵌入代码</h3>
-                                    <pre><code>&lt;iframe
-  sandbox="allow-popups allow-scripts allow-same-origin"
-  allow="clipboard-write clipboard-read"
-  src="{frontendUrl}/#/main?ssoToken={ssoToken}&amp;userCode={userCode}"
-&gt;&lt;/iframe&gt;</code></pre>
-                                </div>
-                                <div class="code-block">
-                                    <h3>父页面监听 SSO 请求</h3>
-                                    <pre><code>// 监听来自 AiinStock iframe 的 SSO 请求
-window.addEventListener('message', async (event) =&gt; {
-  // 安全校验：仅接受 AiinStock 域名消息
-  if (!event.origin.endsWith('.aiinstock.com')) return;
-  if (event.data?.type !== 'AIINSTOCK_SSO_REQUEST') return;
-
-  try {
-    // 调用合作方后端获取 SSO Token（apiSecret 安全存储在后端）
-    const response = await fetch('/api/aiinstock/sso-token', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
-      }
-    });
-    const data = await response.json();
-
-    // 将 SSO Token 通过 postMessage 返回给 iframe
-    event.source.postMessage({
-      type: 'AIINSTOCK_SSO_RESPONSE',
-      requestId: event.data.requestId,
-      ssoToken: data.data.ssoToken,
-      userCode: data.data.userCode
-    }, event.origin);
-  } catch (error) {
-    event.source.postMessage({
-      type: 'AIINSTOCK_SSO_RESPONSE',
-      requestId: event.data.requestId,
-      error: error.message
-    }, event.origin);
-  }
-});</code></pre>
-                                </div>
-                            </div>
-
-                            <!-- JS Bridge 代码 -->
-                            <div class="code-tab-content" id="codeTab-jsbridge">
-                                <div class="code-block">
-                                    <h3>Bridge 对象注入（App 端）</h3>
-                                    <pre><code>// App 需要向 WebView 注入 AiinStockBridge 对象
-// H5 会通过此对象请求 SSO Token
-
-window.AiinStockBridge = {
-  /**
-   * @param {string} callbackName - H5 生成的回调函数名
-   * 成功: window[callbackName]({ ssoToken, userCode })
-   * 失败: window[callbackName]({ error: "错误信息" })
-   */
-  getSsoToken: function(callbackName) {
-    // 1. 调用合作方后端获取 ssoToken
-    YourApp.requestSsoToken(function(result) {
-      // 2. 通过回调返回给 H5
-      window[callbackName](result);
-    });
-  }
-};</code></pre>
-                                </div>
-                                <div class="code-block">
-                                    <h3>Android (Kotlin) 实现</h3>
-                                    <pre><code>class AiinStockBridge(private val webView: WebView) {
-    @JavascriptInterface
-    fun getSsoToken(callbackName: String) {
-        // 调用后端获取 SSO Token
-        PartnerApi.getSsoToken(currentUser.email) { result -&gt;
-            val json = if (result.isSuccess)
-                """{"ssoToken":"${result.ssoToken}",
-                    "userCode":${result.userCode}}"""
-            else
-                """{"error":"${result.errorMessage}"}"""
-
-            webView.post {
-                webView.evaluateJavascript(
-                    "window.$callbackName($json)", null
-                )
-            }
-        }
-    }
-}
-
-// 注册 Bridge
-webView.addJavascriptInterface(
-    AiinStockBridge(webView), "AiinStockBridge"
-)</code></pre>
-                                </div>
-                                <div class="code-block">
-                                    <h3>iOS (Swift) 实现</h3>
-                                    <pre><code>// 注入 Bridge 适配层
-let bridgeScript = """
-window.AiinStockBridge = {
-    getSsoToken: function(callbackName) {
-        window.webkit.messageHandlers.getSsoToken
-            .postMessage({callback: callbackName});
-    }
-};
-"""
-let userScript = WKUserScript(
-    source: bridgeScript,
-    injectionTime: .atDocumentStart,
-    forMainFrameOnly: true
-)
-webView.configuration.userContentController
-    .addUserScript(userScript)
-
-// 处理回调
-func userContentController(
-    _ controller: WKUserContentController,
-    didReceive message: WKScriptMessage
-) {
-    guard message.name == "getSsoToken",
-          let body = message.body as? [String: String],
-          let callback = body["callback"] else { return }
-
-    requestSsoToken { ssoToken, userCode in
-        let js = """
-        window["\(callback)"](
-            {"ssoToken":"\(ssoToken)","userCode":\(userCode)}
-        )
-        """
-        webView.evaluateJavaScript(js)
-    }
-}</code></pre>
-                                </div>
-                            </div>
                         </div>
                     </div>
                 </div>
@@ -280,14 +130,14 @@ func userContentController(
                         </div>
                         <div class="scenario-steps" id="iframeSteps">
                             <div class="scenario-step done" data-step="1"><span>1</span><div><strong>合作方用户已登录</strong><small>身份来自合作方会话</small></div></div>
-                            <div class="scenario-step" data-step="2"><span>2</span><div><strong>后端获取 Token</strong><small>Secret 仅保存在服务端</small></div></div>
-                            <div class="scenario-step" data-step="3"><span>3</span><div><strong>设置 iframe 地址</strong><small>URL 携带一次性 Token</small></div></div>
+                            <div class="scenario-step" data-step="2"><span>2</span><div><strong>后端生成启动地址</strong><small>签名、取 Token、拼接 URL</small></div></div>
+                            <div class="scenario-step" data-step="3"><span>3</span><div><strong>设置 iframe.src</strong><small>前端不处理 Token</small></div></div>
                             <div class="scenario-step" data-step="4"><span>4</span><div><strong>iframe 导航完成</strong><small>登录结果由 Desk 内部确认</small></div></div>
                         </div>
                         <div class="url-bar">
                             <label>H5 地址：</label>
-                            <input type="text" id="frontendUrlInput" placeholder="请输入 AiinStock H5 地址" onkeydown="if(event.key==='Enter')applyFrontendUrl()">
-                            <button onclick="applyFrontendUrl()">重新联调</button>
+                            <input type="text" id="frontendUrlInput" readonly aria-label="AiinStock Desk H5 地址">
+                            <button onclick="reloadAiinStock()">重新联调</button>
                         </div>
                         <div class="iframe-wrapper">
                             <div class="loading" id="aiinstockLoading">
@@ -352,7 +202,7 @@ func userContentController(
                                 <pre><code>// success
 window[callbackName]({
   ssoToken: "one-time-token",
-  userCode: 123456
+  userCode: "123456"
 });
 
 // failure
@@ -383,31 +233,6 @@ window[callbackName]({ error: "message" });</code></pre>
                         </nav>
                         <!-- 右侧内容 -->
                         <div class="guide-body">
-
-<!-- ===== 概述 ===== -->
-<div class="guide-section" id="guide-overview">
-    <h1>AiinStock SSO 接入文档</h1>
-    <p class="subtitle">本文档面向合作方技术团队，说明如何通过 SSO 接口实现用户互通。</p>
-
-    <h2>接入方式</h2>
-    <p>根据合作方的技术场景，AiinStock 支持两种接入方式：</p>
-    <table class="param-table">
-        <thead><tr><th>方式</th><th>适用场景</th><th>通信机制</th><th>说明</th></tr></thead>
-        <tbody>
-            <tr><td><strong>URL 重定向</strong></td><td>独立浏览器页面</td><td>页面跳转 + URL 参数</td><td>传统 Web 应用，通过页面重定向传递 ssoToken</td></tr>
-            <tr><td><strong>消息通信</strong></td><td>App WebView / 浏览器 Iframe</td><td>JS Bridge / postMessage</td><td>嵌入式场景，无需页面跳转，通过消息通信获取 ssoToken</td></tr>
-        </tbody>
-    </table>
-
-    <h2>合作模式</h2>
-    <table class="param-table">
-        <thead><tr><th>模式</th><th>说明</th><th>用户归属</th></tr></thead>
-        <tbody>
-            <tr><td><strong>租户模式 (TENANT)</strong></td><td>用户隔离在合作方名下，同一邮箱在不同租户下独立</td><td>租户用户（tenant_id = 合作方ID）</td></tr>
-            <tr><td><strong>引流模式 (REFERRAL)</strong></td><td>用户为 AiinStock 平台用户，仅记录邀请来源</td><td>平台用户（tenant_id = NULL）</td></tr>
-        </tbody>
-    </table>
-</div>
 
 <!-- ===== 接入准备 ===== -->
 <div class="guide-section active" id="guide-prepare">
@@ -448,11 +273,11 @@ window[callbackName]({ error: "message" });</code></pre>
     <table class="param-table">
         <thead><tr><th>接入场景</th><th>交付方式</th><th>说明</th></tr></thead>
         <tbody>
-            <tr><td>网页 iframe</td><td>URL Query</td><td>合作方前端将 <code>ssoToken</code>、<code>userCode</code> 拼入 H5 地址后设置 <code>iframe.src</code></td></tr>
+            <tr><td>网页 iframe</td><td>完整启动地址</td><td>合作方后端拼接 <code>ssoToken</code>、<code>userCode</code> 并返回 <code>launchUrl</code>；前端只设置 <code>iframe.src</code></td></tr>
             <tr><td>App WebView</td><td>JS Bridge 回调</td><td>合作方 App 将 <code>ssoToken</code>、<code>userCode</code> 通过约定回调返回给 Desk</td></tr>
         </tbody>
     </table>
-    <pre><code>https://{合作方专属域名}/?ssoToken=xxx&userCode=xxx</code></pre>
+    <pre><code>https://{合作方专属域名}/?ssoToken=xxx&amp;userCode=xxx</code></pre>
 
     <h2>双方职责</h2>
     <table class="param-table">
@@ -460,46 +285,10 @@ window[callbackName]({ error: "message" });</code></pre>
         <tbody>
             <tr><td>AiinStock</td><td>提供环境地址、合作方凭证、Desk H5 地址与后端 Token API</td></tr>
             <tr><td>合作方后端</td><td>安全保存 <code>apiSecret</code>、签名并调用 Token API；不得把 Secret 返回前端或 App</td></tr>
-            <tr><td>合作方前端 / App</td><td>只接收一次性 Token，并按照所选场景交付给 Desk</td></tr>
+            <tr><td>合作方网页前端</td><td>只接收完整 <code>launchUrl</code> 并设置 <code>iframe.src</code>，不持有 Secret</td></tr>
+            <tr><td>合作方 App</td><td>从自己的后端获取一次性 Token，再通过约定的 Bridge 回调交给 Desk</td></tr>
         </tbody>
     </table>
-</div>
-
-<!-- ===== 接入流程 ===== -->
-<div class="guide-section" id="guide-flow">
-    <h2>方式一：URL 重定向（独立浏览器页面）</h2>
-    <p>适用于传统 Web 应用，用户通过独立浏览器页面访问 AiinStock。</p>
-    <div class="flow-step"><div class="num">1</div><div class="desc">用户在合作方完成登录</div></div>
-    <div class="flow-step"><div class="num">2</div><div class="desc">用户点击入口进入 AiinStock（合作方负责拼接 <code>userCode</code> 参数）</div></div>
-    <div class="flow-step"><div class="num">3</div><div class="desc">AiinStock 前端检查本地登录态，比对 URL 中的 <code>userCode</code></div></div>
-    <div class="flow-step"><div class="num">4</div><div class="desc">若未登录或 userCode 不匹配，<strong>重定向到合作方联合登录页</strong></div></div>
-    <div class="flow-step"><div class="num">5</div><div class="desc">合作方调用 <code>POST /member/sso/public/token</code> 获取 ssoToken</div></div>
-    <div class="flow-step"><div class="num">6</div><div class="desc">将 <code>userCode</code> 保存到本地存储，重定向到合作方专属首页：<code>?ssoToken=xxx&userCode=xxx</code></div></div>
-    <div class="flow-step"><div class="num">7</div><div class="desc">AiinStock 前端从 URL 取出 ssoToken，自动完成登录</div></div>
-
-    <h2>方式二：App WebView（JS Bridge）</h2>
-    <p>适用于合作方 App 中通过 WebView 嵌入 AiinStock H5 页面。</p>
-    <div class="flow-step"><div class="num">1</div><div class="desc">用户在合作方 App 登录，打开 WebView 加载 AiinStock H5</div></div>
-    <div class="flow-step"><div class="num">2</div><div class="desc">AiinStock H5 检测到登录态丢失，调用 JS Bridge: <code>AiinStockBridge.getSsoToken(callback)</code></div></div>
-    <div class="flow-step"><div class="num">3</div><div class="desc">App 调用合作方后端获取 ssoToken（<strong>apiSecret 存储在后端</strong>）</div></div>
-    <div class="flow-step"><div class="num">4</div><div class="desc">后端调用 AiinStock API，返回 ssoToken 和 userCode</div></div>
-    <div class="flow-step"><div class="num">5</div><div class="desc">App 通过回调 <code>window[callback]({ssoToken, userCode})</code> 返回给 WebView</div></div>
-
-    <h2>方式三：浏览器 Iframe（postMessage）</h2>
-    <p>适用于合作方网页中通过 Iframe 嵌入 AiinStock H5 页面。</p>
-    <div class="flow-step"><div class="num">1</div><div class="desc">用户在合作方网页登录，加载 Iframe 嵌入 AiinStock H5</div></div>
-    <div class="flow-step"><div class="num">2</div><div class="desc">AiinStock H5 检测到登录态丢失，通过 <code>postMessage</code> 发送 <code>AIINSTOCK_SSO_REQUEST</code></div></div>
-    <div class="flow-step"><div class="num">3</div><div class="desc">父页面调用合作方后端获取 ssoToken（<strong>apiSecret 存储在后端</strong>）</div></div>
-    <div class="flow-step"><div class="num">4</div><div class="desc">通过 <code>postMessage</code> 将 <code>AIINSTOCK_SSO_RESPONSE</code> 返回给 Iframe</div></div>
-    <div class="flow-step"><div class="num">5</div><div class="desc">AiinStock H5 使用 ssoToken 完成自动登录</div></div>
-
-    <h2>userCode 机制说明</h2>
-    <p><code>userCode</code> 是 AiinStock 为每个用户生成的唯一标识，用于检测用户切换。仅适用于 URL 重定向和 Iframe 方式。</p>
-    <ol>
-        <li><strong>首次访问</strong>：调用 SSO Token 接口后，将返回的 <code>userCode</code> 保存到本地存储，与合作方用户关联</li>
-        <li><strong>后续访问</strong>：跳转到合作方专属首页时，从本地存储取出该用户的 <code>userCode</code>，拼接到 URL 参数中</li>
-        <li><strong>用户切换</strong>：需要同时传递 <code>ssoToken</code> 和 <code>userCode</code></li>
-    </ol>
 </div>
 
 <!-- ===== 接口说明 ===== -->
@@ -551,280 +340,164 @@ X-API-Key: a1b2c3d4e5f6...
     <table class="param-table">
         <thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead>
         <tbody>
-            <tr><td><code>code</code></td><td>Integer</td><td>0=成功</td></tr>
+            <tr><td><code>success</code></td><td>Boolean</td><td><code>true</code> 表示成功</td></tr>
+            <tr><td><code>code</code></td><td>String</td><td><code>SUCCESS</code> 表示成功</td></tr>
             <tr><td><code>data.status</code></td><td>String</td><td><code>CREATED</code>=新创建用户，<code>EXISTING</code>=已有用户</td></tr>
             <tr><td><code>data.ssoToken</code></td><td>String</td><td>SSO Token（一次性，5分钟有效）</td></tr>
-            <tr><td><code>data.userCode</code></td><td>Long</td><td>用户编号</td></tr>
+            <tr><td><code>data.userCode</code></td><td>String</td><td>AiinStock 用户编号</td></tr>
             <tr><td><code>data.expiresIn</code></td><td>Integer</td><td>过期时间（秒）</td></tr>
         </tbody>
     </table>
 
     <h3>响应示例</h3>
     <pre><code>{
-  "code": 0,
-  "message": "success",
+  "success": true,
+  "code": "SUCCESS",
+  "message": "操作成功",
   "data": {
     "status": "CREATED",
     "ssoToken": "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
-    "userCode": 123456,
+    "userCode": "123456",
     "expiresIn": 300
-  }
+  },
+  "timestamp": "1789467303207",
+  "traceId": "trace-id"
 }</code></pre>
+    <div class="note-box">
+        合作方应同时判断 HTTP 状态、<code>success === true</code> 和 <code>data.ssoToken</code>；业务 <code>code</code> 是字符串。
+    </div>
 </div>
 
 <!-- ===== 签名算法 ===== -->
 <div class="guide-section" id="guide-sign">
     <h2>签名规则</h2>
     <ol>
-        <li>将所有业务参数（<strong>不含</strong> <code>sign</code> 和 <code>apiKey</code>）按 <strong>key 字母序升序</strong> 排列</li>
-        <li><strong>非 ASCII 字符需进行百分比编码</strong>（percent-encoding），如中文、特殊符号</li>
-        <li>拼接为 <code>key1=value1&key2=value2&...</code> 格式</li>
+        <li>请求体排除 <code>sign</code>；<code>apiKey</code> 只放在 Header 中</li>
+        <li>其余非空参数按字段名 <strong>ASCII 升序</strong>排列</li>
+        <li>每个值严格按 Java <code>URLEncoder.encode(value, UTF-8)</code> 编码</li>
+        <li>拼接为 <code>key1=value1&amp;key2=value2&amp;...</code> 格式</li>
         <li><strong>值为空或 null 的参数不参与签名</strong></li>
         <li><code>apiKey</code> <strong>不参与</strong>签名计算（仅通过 Header 传输）</li>
         <li>使用 <code>apiSecret</code> 作为密钥，对拼接字符串进行 HMAC-SHA256 签名</li>
         <li>签名结果转为<strong>小写十六进制</strong>字符串</li>
     </ol>
     <div class="note-box">
-        百分比编码说明：使用标准的 URL 编码（RFC 3986）。中文 <code>张三</code> 编码为 <code>%E5%BC%A0%E4%B8%89</code>，空格编码为 <code>%20</code> 或 <code>+</code>，<code>@</code> 编码为 <code>%40</code>。
+        编码要点：空格编码为 <code>+</code>，<code>~</code> 编码为 <code>%7E</code>；不要混用 RFC 3986 的 <code>%20</code> 空格规则。
     </div>
 
     <h2>签名示例</h2>
-    <h3>Step 1: 对非 ASCII 字符进行百分比编码</h3>
-    <pre><code>nickname = 张三 → nickname = %E5%BC%A0%E4%B8%89</code></pre>
+    <h3>Step 1: 按 Java URLEncoder 编码</h3>
+    <pre><code>nickname = Alice ~ 张 → nickname = Alice+%7E+%E5%BC%A0</code></pre>
 
     <h3>Step 2: 按 key 字母序排列并拼接（不含 apiKey）</h3>
-    <pre><code>email=user%40example.com&language=zh-CN&nickname=%E5%BC%A0%E4%B8%89&nonce=550e8400-e29b-41d4-a716-446655440000&timestamp=1706400000000&timezone=Asia%2FShanghai</code></pre>
+    <pre><code>email=user%40example.com&amp;language=zh-CN&amp;nickname=%E5%BC%A0%E4%B8%89&amp;nonce=550e8400-e29b-41d4-a716-446655440000&amp;timestamp=1706400000000&amp;timezone=Asia%2FShanghai</code></pre>
     <div class="note-box">
         参数按字母序：<code>email</code> → <code>language</code> → <code>nickname</code> → <code>nonce</code> → <code>timestamp</code> → <code>timezone</code>。<code>apiKey</code> 不参与签名。
     </div>
 
     <h3>Step 3: HMAC-SHA256 签名</h3>
     <pre><code>sign = HMAC-SHA256(apiSecret, 待签名字符串)  // 输出小写 hex</code></pre>
+
+    <h3>签名测试向量</h3>
+    <pre><code>API Secret: test_secret_123
+
+待签名字符串:
+email=alice%40example.com&amp;language=zh-CN&amp;nickname=Alice+%7E+%E5%BC%A0&amp;nonce=550e8400-e29b-41d4-a716-446655440000&amp;timestamp=1767225600000&amp;timezone=Asia%2FShanghai&amp;walletAddress=0xAbC123
+
+预期签名:
+7cc2f252b33e05271d9fda0146c85b6c7f9cec8ba47bed0d51d25e60c8e0bfbe</code></pre>
 </div>
 
 <!-- ===== 实现参考 ===== -->
 <div class="guide-section" id="guide-impl">
-    <h2>Java 示例</h2>
-    <pre><code>// HMAC-SHA256 签名（参数按字母序排列，apiKey 不参与签名）
-public String sign(String email, String language, String nickname,
-                   String nonce, long timestamp, String timezone,
-                   String walletAddress) throws Exception {
-    StringBuilder sb = new StringBuilder();
-    boolean first = true;
-    if (email != null &amp;&amp; !email.isEmpty()) {
-        sb.append("email=").append(URLEncoder.encode(email, "UTF-8"));
-        first = false;
-    }
-    if (language != null &amp;&amp; !language.isEmpty()) {
-        if (!first) sb.append("&amp;");
-        sb.append("language=").append(URLEncoder.encode(language, "UTF-8"));
-        first = false;
-    }
-    if (nickname != null &amp;&amp; !nickname.isEmpty()) {
-        if (!first) sb.append("&amp;");
-        sb.append("nickname=").append(URLEncoder.encode(nickname, "UTF-8"));
-        first = false;
-    }
-    if (!first) sb.append("&amp;");
-    sb.append("nonce=").append(URLEncoder.encode(nonce, "UTF-8"));
-    sb.append("&amp;timestamp=").append(timestamp);
-    if (timezone != null &amp;&amp; !timezone.isEmpty()) {
-        sb.append("&amp;timezone=").append(URLEncoder.encode(timezone, "UTF-8"));
-    }
-    if (walletAddress != null &amp;&amp; !walletAddress.isEmpty()) {
-        sb.append("&amp;walletAddress=").append(URLEncoder.encode(walletAddress, "UTF-8"));
-    }
-
-    Mac mac = Mac.getInstance("HmacSHA256");
-    SecretKeySpec key = new SecretKeySpec(
-        apiSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
-    mac.init(key);
-    byte[] hash = mac.doFinal(sb.toString().getBytes(StandardCharsets.UTF_8));
-    StringBuilder hex = new StringBuilder();
-    for (byte b : hash) hex.append(String.format("%02x", b));
-    return hex.toString();
-}</code></pre>
-
-    <h2>Python 示例</h2>
-    <pre><code>import hmac, hashlib, uuid, time, requests
-from urllib.parse import quote
-
-def sign(api_secret, email, language, nickname, nonce,
-         timestamp, timezone, wallet_address):
-    params = []
-    if email:
-        params.append(f"email={quote(email, safe='')}")
-    if language:
-        params.append(f"language={quote(language, safe='')}")
-    if nickname:
-        params.append(f"nickname={quote(nickname, safe='')}")
-    params.append(f"nonce={quote(nonce, safe='')}")
-    params.append(f"timestamp={timestamp}")
-    if timezone:
-        params.append(f"timezone={quote(timezone, safe='')}")
-    if wallet_address:
-        params.append(f"walletAddress={quote(wallet_address, safe='')}")
-
-    message = "&amp;".join(params)
-    return hmac.new(
-        api_secret.encode("utf-8"),
-        message.encode("utf-8"),
-        hashlib.sha256
-    ).hexdigest()</code></pre>
-
-    <h2>Node.js 示例（本项目 server.js）</h2>
+    <h2>Node.js 18+ 后端参考</h2>
+    <p>用户信息必须来自合作方当前已认证会话。签名、Token 请求和启动地址生成都在后端完成，前端只接收最终的 <code>launchUrl</code>。</p>
     <pre><code>const crypto = require('crypto');
 
-function sign(apiSecret, signString) {
-    return crypto.createHmac('sha256', apiSecret)
-        .update(signString).digest('hex');
+const API_BASE_URL = process.env.AIINSTOCK_API_BASE_URL;
+const H5_BASE_URL = process.env.AIINSTOCK_H5_BASE_URL;
+const API_KEY = process.env.AIINSTOCK_API_KEY;
+const API_SECRET = process.env.AIINSTOCK_API_SECRET;
+
+function javaFormEncode(value) {
+  return encodeURIComponent(String(value))
+    .replace(/%20/g, '+')
+    .replace(/~/g, '%7E')
+    .replace(/!/g, '%21')
+    .replace(/'/g, '%27')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
 }
 
-function buildSignString(email, language, nickname, nonce,
-                         timestamp, timezone, walletAddress) {
-    const params = [];
-    if (email) params.push(`email=${encodeURIComponent(email)}`);
-    if (language) params.push(`language=${encodeURIComponent(language)}`);
-    if (nickname) params.push(`nickname=${encodeURIComponent(nickname)}`);
-    params.push(`nonce=${encodeURIComponent(nonce)}`);
-    params.push(`timestamp=${timestamp}`);
-    if (timezone) params.push(`timezone=${encodeURIComponent(timezone)}`);
-    if (walletAddress) params.push(`walletAddress=${encodeURIComponent(walletAddress)}`);
-    return params.join('&amp;');
-}</code></pre>
-</div>
+function createSign(fields) {
+  const signString = Object.entries(fields)
+    .filter(([, value]) =&gt; value !== undefined &amp;&amp; value !== null &amp;&amp; value !== '')
+    .sort(([left], [right]) =&gt; (left &lt; right ? -1 : left &gt; right ? 1 : 0))
+    .map(([key, value]) =&gt; `${key}=${javaFormEncode(value)}`)
+    .join('&amp;');
 
-<!-- ===== 前端集成 ===== -->
-<div class="guide-section" id="guide-frontend">
-    <h2>适用场景</h2>
-    <table class="param-table">
-        <thead><tr><th>场景</th><th>通信方式</th><th>说明</th></tr></thead>
-        <tbody>
-            <tr><td><strong>App WebView</strong></td><td>JS Bridge</td><td>合作方 App 中嵌入 AiinStock H5</td></tr>
-            <tr><td><strong>浏览器 Iframe</strong></td><td>postMessage</td><td>合作方网页中通过 Iframe 嵌入 AiinStock H5</td></tr>
-        </tbody>
-    </table>
-
-    <h2>JS Bridge 规范（App WebView）</h2>
-    <p>合作方 App 需要向 WebView 注入名为 <code>AiinStockBridge</code> 的 JS Bridge 对象：</p>
-    <pre><code>window.AiinStockBridge = {
-  /**
-   * 获取 SSO Token
-   * @param {string} callbackName - 回调函数名
-   *
-   * App 需要：
-   * 1. 调用合作方后端获取 ssoToken 和 userCode
-   * 2. 调用: window[callbackName]({ssoToken, userCode})
-   * 失败: window[callbackName]({error: "错误信息"})
-   */
-  getSsoToken: function(callbackName) { ... }
-};</code></pre>
-
-    <h4>Android (Kotlin)</h4>
-    <pre><code>class AiinStockBridge(private val webView: WebView) {
-    @JavascriptInterface
-    fun getSsoToken(callbackName: String) {
-        PartnerApi.getSsoToken(currentUser.email) { result ->
-            val json = if (result.isSuccess)
-                """{"ssoToken":"${result.ssoToken}","userCode":${result.userCode}}"""
-            else """{"error":"${result.errorMessage}"}"""
-            webView.post {
-                webView.evaluateJavascript("window.$callbackName($json)", null)
-            }
-        }
-    }
-}
-// 注册
-webView.addJavascriptInterface(AiinStockBridge(webView), "AiinStockBridge")</code></pre>
-
-    <h4>iOS (Swift)</h4>
-    <pre><code>// 注入适配层
-let bridgeScript = """
-window.AiinStockBridge = {
-    getSsoToken: function(callbackName) {
-        window.webkit.messageHandlers.getSsoToken
-            .postMessage({callback: callbackName});
-    }
-};
-"""
-let userScript = WKUserScript(source: bridgeScript,
-    injectionTime: .atDocumentStart, forMainFrameOnly: true)
-webView.configuration.userContentController.addUserScript(userScript)</code></pre>
-
-    <h2>postMessage 规范（浏览器 Iframe）</h2>
-    <h3>消息类型一览</h3>
-    <table class="param-table">
-        <thead><tr><th>方向</th><th>type</th><th>说明</th></tr></thead>
-        <tbody>
-            <tr><td>iframe → 父页面</td><td><code>AIINSTOCK_SSO_REQUEST</code></td><td>请求 SSO Token（含 <code>requestId</code>）</td></tr>
-            <tr><td>父页面 → iframe</td><td><code>AIINSTOCK_SSO_RESPONSE</code></td><td>返回 <code>ssoToken</code>、<code>userCode</code>（或 <code>error</code>）</td></tr>
-            <tr><td>iframe → 父页面</td><td><code>AIINSTOCK_TOKEN_EXPIRED</code></td><td>通知 Token 已过期</td></tr>
-            <tr><td>iframe → 父页面</td><td><code>AIINSTOCK_CLOSE_WEBVIEW</code></td><td>请求关闭 WebView</td></tr>
-        </tbody>
-    </table>
-
-    <h3>消息格式（TypeScript）</h3>
-    <pre><code>// AiinStock -> 合作方（请求）
-interface SsoRequest {
-  type: 'AIINSTOCK_SSO_REQUEST';
-  requestId: string;
+  return crypto
+    .createHmac('sha256', API_SECRET)
+    .update(signString, 'utf8')
+    .digest('hex');
 }
 
-// 合作方 -> AiinStock（响应）
-interface SsoResponse {
-  type: 'AIINSTOCK_SSO_RESPONSE';
-  requestId: string;
-  ssoToken?: string;   // 成功时返回
-  userCode?: number;   // 成功时返回
-  error?: string;      // 失败时返回
-}</code></pre>
+async function createAiinStockLaunchUrl(currentUser) {
+  const requestBody = {
+    email: currentUser.email.toLowerCase(),
+    nickname: currentUser.nickname,
+    timezone: currentUser.timezone,
+    language: currentUser.language,
+    walletAddress: currentUser.walletAddress,
+    timestamp: Date.now(),
+    nonce: crypto.randomUUID()
+  };
 
-    <h3>父页面监听示例</h3>
-    <pre><code>window.addEventListener('message', async (event) => {
-  // 安全校验：仅允许来自 AiinStock 域名的消息
-  if (!event.origin.endsWith('.aiinstock.com')) return;
-  if (event.data?.type !== 'AIINSTOCK_SSO_REQUEST') return;
+  requestBody.sign = createSign(requestBody);
 
-  try {
-    const resp = await fetch('/api/aiinstock/sso-token', {
+  const response = await fetch(
+    `${API_BASE_URL}/member/sso/public/token`,
+    {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: currentUser.email })
-    });
-    const { ssoToken, userCode } = await resp.json();
-    event.source.postMessage({
-      type: 'AIINSTOCK_SSO_RESPONSE',
-      requestId: event.data.requestId,
-      ssoToken, userCode
-    }, event.origin);
-  } catch (error) {
-    event.source.postMessage({
-      type: 'AIINSTOCK_SSO_RESPONSE',
-      requestId: event.data.requestId,
-      error: error.message
-    }, event.origin);
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': API_KEY
+      },
+      body: JSON.stringify(requestBody)
+    }
+  );
+
+  const result = await response.json();
+  if (
+    !response.ok ||
+    result.success !== true ||
+    !result.data?.ssoToken ||
+    result.data?.userCode == null
+  ) {
+    throw new Error(
+      `AiinStock SSO failed: ${result.code ?? response.status}`
+    );
   }
-});</code></pre>
 
-    <h3>iframe 加载方式</h3>
-    <pre><code>&lt;iframe
-  sandbox="allow-popups allow-scripts allow-same-origin"
-  allow="clipboard-write clipboard-read"
-  src="{frontendUrl}/?ssoToken={ssoToken}&amp;userCode={userCode}"
-&gt;&lt;/iframe&gt;</code></pre>
-
-    <h2>User-Agent 规范（可选）</h2>
-    <pre><code>格式: {原始UA} AiinStockPartner/{partnerCode}/{appVersion}
-示例: Mozilla/5.0 ... AiinStockPartner/demo/1.0.0</code></pre>
+  const launchUrl = new URL(H5_BASE_URL);
+  launchUrl.searchParams.set('ssoToken', result.data.ssoToken);
+  launchUrl.searchParams.set(
+    'userCode',
+    String(result.data.userCode)
+  );
+  return launchUrl.toString();
+}</code></pre>
+    <div class="note-box">
+        合作方自己的登录接口只需把结果包装成 <code>{ launchUrl }</code> 返回前端。完整可运行实现见本仓库 <code>server.js</code> 的 <code>/api/aiinstock/launch-url</code>。
+    </div>
 </div>
-
 <!-- ===== 安全机制 ===== -->
 <div class="guide-section" id="guide-security">
     <h2>安全机制总览</h2>
     <table class="param-table">
         <thead><tr><th>机制</th><th>说明</th></tr></thead>
         <tbody>
-            <tr><td>HMAC-SHA256 签名</td><td>防篡改，所有参数参与签名</td></tr>
+            <tr><td>HMAC-SHA256 签名</td><td>防篡改，请求体中除 <code>sign</code> 外的非空字段参与签名</td></tr>
             <tr><td>时间戳校验</td><td>请求 5 分钟内有效，防重放</td></tr>
             <tr><td>Nonce 去重</td><td>每个 nonce 只能使用一次（Redis 10分钟去重窗口）</td></tr>
             <tr><td>SSO Token 一次性</td><td>使用后立即失效，不可重复使用</td></tr>
@@ -859,24 +532,25 @@ interface SsoResponse {
 <div class="guide-section" id="guide-errors">
     <h2>错误码列表</h2>
     <table class="param-table">
-        <thead><tr><th>错误码</th><th>说明</th></tr></thead>
+        <thead><tr><th>错误码</th><th>说明</th><th>建议处理</th></tr></thead>
         <tbody>
-            <tr><td><code>24001</code></td><td>合作方不存在（apiKey 无效）</td></tr>
-            <tr><td><code>24002</code></td><td>合作方已禁用</td></tr>
-            <tr><td><code>24003</code></td><td>签名验证失败</td></tr>
-            <tr><td><code>24004</code></td><td>请求已过期（时间戳超过5分钟）</td></tr>
-            <tr><td><code>24005</code></td><td>重复请求（nonce重复）</td></tr>
-            <tr><td><code>24006</code></td><td>SSO Token 无效或已过期</td></tr>
-            <tr><td><code>24007</code></td><td>IP 不在白名单</td></tr>
-            <tr><td><code>11001</code></td><td>用户不存在</td></tr>
+            <tr><td><code>24001</code></td><td>合作方不存在</td><td>核对 API Key 和环境</td></tr>
+            <tr><td><code>24002</code></td><td>合作方已停用</td><td>联系 AiinStock</td></tr>
+            <tr><td><code>24003</code></td><td>签名错误</td><td>核对字段、排序、编码和 Secret</td></tr>
+            <tr><td><code>24004</code></td><td>时间戳过期</td><td>校准服务器时间并重新请求</td></tr>
+            <tr><td><code>24005</code></td><td>nonce 重复</td><td>生成新的 nonce 后重试</td></tr>
+            <tr><td><code>24007</code></td><td>请求 IP 不在白名单</td><td>核对后端出口公网 IP</td></tr>
         </tbody>
     </table>
 
     <h3>错误响应示例</h3>
     <pre><code>{
-  "code": 24003,
+  "success": false,
+  "code": "24003",
   "message": "签名验证失败",
-  "data": null
+  "data": null,
+  "timestamp": "1789467303207",
+  "traceId": "trace-id"
 }</code></pre>
 </div>
 
